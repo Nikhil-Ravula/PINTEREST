@@ -176,8 +176,8 @@ def test_single_key(request):
                 return JsonResponse({"status": "error", "message": "❌ Token expired or invalid — click 'Connect Pinterest' to get a fresh one"})
             else:
                 return JsonResponse({"status": "error", "message": f"❌ Pinterest error: HTTP {resp.status_code}"})
-        except Exception as e:
-            return JsonResponse({"status": "error", "message": f"❌ Connection error: {str(e)[:120]}"})
+        except Exception:
+            return JsonResponse({"status": "error", "message": "❌ Could not connect to Pinterest right now. Please try again."})
 
     # ── Scraper API ─────────────────────────────────────────────────────────────
     elif api_type == "scraper":
@@ -194,8 +194,8 @@ def test_single_key(request):
                 return JsonResponse({"status": "ok", "message": f"✅ Scraper API valid! Plan: {plan or 'Free'} · {used}/{limit} requests used"})
             else:
                 return JsonResponse({"status": "error", "message": "❌ Invalid Scraper API key"})
-        except Exception as e:
-            return JsonResponse({"status": "error", "message": f"❌ Connection error: {str(e)[:120]}"})
+        except Exception:
+            return JsonResponse({"status": "error", "message": "❌ Could not connect to Pinterest right now. Please try again."})
 
     # ── Telegram Chat ID ────────────────────────────────────────────────────────
     elif api_type == "telegram_chat":
@@ -217,8 +217,8 @@ def test_single_key(request):
                 return JsonResponse({"status": "error", "message": "❌ Bot is blocked by this user — unblock the bot in Telegram"})
             else:
                 return JsonResponse({"status": "error", "message": f"❌ Telegram error: HTTP {resp.status_code}"})
-        except Exception as e:
-            return JsonResponse({"status": "error", "message": f"❌ Connection error: {str(e)[:120]}"})
+        except Exception:
+            return JsonResponse({"status": "error", "message": "❌ Could not connect to Pinterest right now. Please try again."})
 
     return JsonResponse({"status": "error", "message": f"Unknown api_type: {api_type}"}, status=400)
 
