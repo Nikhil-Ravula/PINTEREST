@@ -525,21 +525,31 @@ def telegram_webhook_view(request):
     close_old_connections()
 
     async def _async_process():
-        app = None
-        try:
-            app = build_bot_application()
-            await app.initialize()
-            update = Update.de_json(data, app.bot)
-            await app.process_update(update)
-        except Exception as exc:
-            logger.error("Error processing Telegram update: %s", exc, exc_info=True)
-        finally:
-            if app:
-                try:
-                    await app.shutdown()
-                except Exception:
-                    pass
-            close_old_connections()
+        from telegram.error import NetworkError
+        for attempt in range(3):
+            app = None
+            try:
+                app = build_bot_application()
+                await app.initialize()
+                update = Update.de_json(data, app.bot)
+                await app.process_update(update)
+                break
+            except NetworkError as exc:
+                logger.warning("Telegram NetworkError (attempt %d/3): %s", attempt + 1, exc)
+                if attempt < 2:
+                    await asyncio.sleep(0.8 * (attempt + 1))
+                else:
+                    logger.error("Error processing Telegram update after 3 attempts: %s", exc, exc_info=True)
+            except Exception as exc:
+                logger.error("Error processing Telegram update: %s", exc, exc_info=True)
+                break
+            finally:
+                if app:
+                    try:
+                        await app.shutdown()
+                    except Exception:
+                        pass
+        close_old_connections()
 
     asyncio.run(_async_process())
     return HttpResponse("OK")
