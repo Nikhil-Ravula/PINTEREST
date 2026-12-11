@@ -125,19 +125,41 @@ def test_single_key(request):
         try:
             from google import genai as _genai
             client = _genai.Client(api_key=value)
-            client.models.generate_content(model=model, contents="Say OK")
-            return JsonResponse({"status": "ok", "message": f"✅ Gemini key valid! Model: {model}"})
+            try:
+                client.models.generate_content(model=model, contents="Say OK")
+                return JsonResponse({"status": "ok", "message": f"✅ Gemini key valid! Model '{model}' works."})
+            except Exception as model_err:
+                err_str = str(model_err)
+                if "API_KEY_INVALID" in err_str or "invalid" in err_str.lower() and "model" not in err_str.lower():
+                    return JsonResponse({"status": "error", "message": "❌ Invalid API key — check you copied it correctly from AI Studio"})
+                if "quota" in err_str.lower():
+                    return JsonResponse({"status": "error", "message": "⚠️ Key is valid but quota exceeded"})
+
+                # Model not found/supported — list available models for this key
+                available = []
+                try:
+                    for m in client.models.list():
+                        name = getattr(m, "name", "") or ""
+                        short = name.replace("models/", "")
+                        methods = getattr(m, "supported_generation_methods", None) or []
+                        if "gemini" in short.lower() and (not methods or "generateContent" in methods):
+                            available.append(short)
+                except Exception:
+                    pass
+
+                # Pick best working model
+                preferred = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash", "gemini-1.5-pro"]
+                best = next((p for p in preferred if p in available), available[0] if available else "")
+                if best:
+                    preview = ", ".join(available[:5])
+                    return JsonResponse({
+                        "status": "ok",
+                        "suggested_model": best,
+                        "message": f"✅ Key valid! Switched to '{best}' (available: {preview})",
+                    })
+                return JsonResponse({"status": "error", "message": f"⚠️ Key valid, but '{model}' failed: {err_str[:120]}"})
         except Exception as e:
-            err = str(e)[:160]
-            if "API_KEY_INVALID" in err or "invalid" in err.lower():
-                msg = "❌ Invalid API key — check you copied it correctly from AI Studio"
-            elif "quota" in err.lower():
-                msg = "⚠️ Key is valid but quota exceeded"
-            elif "model" in err.lower():
-                msg = f"⚠️ Key valid but model '{model}' not found — try gemini-2.5-flash"
-            else:
-                msg = f"❌ Gemini error: {err}"
-            return JsonResponse({"status": "error", "message": msg})
+            return JsonResponse({"status": "error", "message": f"❌ Gemini error: {str(e)[:160]}"})
 
     # ── Pinterest Access Token ──────────────────────────────────────────────────
     elif api_type == "pinterest_token":

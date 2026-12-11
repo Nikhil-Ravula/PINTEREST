@@ -295,6 +295,17 @@ async function testKey(apiType) {
     const data = await resp.json();
     resultEl.className = 'test-result ' + (data.status || 'error');
     resultEl.textContent = data.message || 'Unknown result';
+    if (data.suggested_model) {
+      const sel = document.getElementById('gemini_model');
+      if (sel) {
+        let opt = Array.from(sel.options).find(o => o.value === data.suggested_model);
+        if (!opt) {
+          opt = new Option(data.suggested_model, data.suggested_model);
+          sel.add(opt);
+        }
+        sel.value = data.suggested_model;
+      }
+    }
   } catch (err) {
     resultEl.className = 'test-result error';
     resultEl.textContent = '❌ Network error — check your connection';
