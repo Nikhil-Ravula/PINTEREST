@@ -231,16 +231,40 @@ def test_apis(request):
 
     # ── Test Gemini ────────────────────────────────────────────────────
     if profile.gemini_api_key:
+        model = profile.gemini_model or "gemini-2.5-flash"
         try:
             from google import genai as _genai
             client = _genai.Client(api_key=profile.gemini_api_key)
-            resp = client.models.generate_content(
-                model=profile.gemini_model or "gemini-2.5-flash",
-                contents="Say OK",
-            )
-            results["gemini"] = {"status": "ok", "message": f"✅ Gemini connected ({profile.gemini_model})"}
-        except Exception as e:
-            results["gemini"] = {"status": "error", "message": f"❌ Gemini failed: {str(e)[:120]}"}
+            try:
+                client.models.generate_content(model=model, contents="Say OK")
+                results["gemini"] = {"status": "ok", "message": f"✅ Gemini connected ({model})"}
+            except Exception as model_err:
+                err_str = str(model_err)
+                if "API_KEY_INVALID" in err_str or ("invalid" in err_str.lower() and "model" not in err_str.lower()):
+                    results["gemini"] = {"status": "error", "message": "❌ Invalid Gemini API key — please check and re-enter it."}
+                elif "quota" in err_str.lower():
+                    results["gemini"] = {"status": "error", "message": "⚠️ Gemini API quota exceeded — try again later or check billing."}
+                else:
+                    # Model unavailable (e.g. 404) — auto-detect a working model and save it
+                    available = []
+                    try:
+                        for m in client.models.list():
+                            short = (getattr(m, "name", "") or "").replace("models/", "")
+                            methods = getattr(m, "supported_generation_methods", None) or []
+                            if "gemini" in short.lower() and (not methods or "generateContent" in methods):
+                                available.append(short)
+                    except Exception:
+                        pass
+                    preferred = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash", "gemini-1.5-pro"]
+                    best = next((p for p in preferred if p in available), available[0] if available else "")
+                    if best:
+                        profile.gemini_model = best
+                        profile.save()
+                        results["gemini"] = {"status": "ok", "message": f"✅ Gemini connected (auto-switched to {best})"}
+                    else:
+                        results["gemini"] = {"status": "error", "message": "⚠️ Could not find a supported Gemini model for this API key."}
+        except Exception:
+            results["gemini"] = {"status": "error", "message": "❌ Could not connect to Gemini AI. Please check your API key."}
     else:
         results["gemini"] = {"status": "missing", "message": "⚠️ No Gemini API key set"}
 
@@ -258,8 +282,8 @@ def test_apis(request):
                 results["pinterest"] = {"status": "ok", "message": f"✅ Pinterest connected as @{username}"}
             else:
                 results["pinterest"] = {"status": "error", "message": f"❌ Pinterest error: HTTP {resp.status_code}"}
-        except Exception as e:
-            results["pinterest"] = {"status": "error", "message": f"❌ Pinterest failed: {str(e)[:120]}"}
+        except Exception:
+            results["pinterest"] = {"status": "error", "message": "❌ Could not connect to Pinterest. Please check your token or reconnect."}
     else:
         results["pinterest"] = {"status": "missing", "message": "⚠️ No Pinterest access token set"}
 
@@ -275,9 +299,9 @@ def test_apis(request):
                 bot_name = resp.json().get("result", {}).get("username", "bot")
                 results["telegram"] = {"status": "ok", "message": f"✅ Telegram bot @{bot_name} is live"}
             else:
-                results["telegram"] = {"status": "error", "message": f"❌ Telegram error: HTTP {resp.status_code}"}
-        except Exception as e:
-            results["telegram"] = {"status": "error", "message": f"❌ Telegram failed: {str(e)[:120]}"}
+                results["telegram"] = {"status": "error", "message": f"❌ Telegram error (HTTP {resp.status_code})"}
+        except Exception:
+            results["telegram"] = {"status": "error", "message": "❌ Could not reach Telegram API right now. Please try again."}
     else:
         results["telegram"] = {"status": "missing", "message": "⚠️ Telegram Chat ID not set"}
 
@@ -293,9 +317,9 @@ def test_apis(request):
                 remaining = data.get("requestCount", "?")
                 results["scraper"] = {"status": "ok", "message": f"✅ Scraper API active ({remaining} requests used)"}
             else:
-                results["scraper"] = {"status": "error", "message": f"❌ Scraper API error: HTTP {resp.status_code}"}
-        except Exception as e:
-            results["scraper"] = {"status": "error", "message": f"❌ Scraper API failed: {str(e)[:120]}"}
+                results["scraper"] = {"status": "error", "message": f"❌ Invalid Scraper API key (HTTP {resp.status_code})"}
+        except Exception:
+            results["scraper"] = {"status": "error", "message": "❌ Could not reach Scraper API right now. Please try again."}
     else:
         results["scraper"] = {"status": "missing", "message": "⚠️ No Scraper API key (optional — bot will use direct Amazon requests)"}
 
