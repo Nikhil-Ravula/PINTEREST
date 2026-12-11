@@ -88,6 +88,8 @@ def setup_wizard(request):
         profile.telegram_chat_id = request.POST.get("telegram_chat_id", "").strip()
         profile.gemini_api_key = request.POST.get("gemini_api_key", "").strip()
         profile.gemini_model = request.POST.get("gemini_model", "gemini-2.5-flash").strip()
+        profile.hf_api_key = request.POST.get("hf_api_key", "").strip()
+        profile.hf_api_key = request.POST.get("hf_api_key", "").strip()
         profile.scraper_api_key = request.POST.get("scraper_api_key", "").strip()
         profile.pinterest_app_id = request.POST.get("pinterest_app_id", "").strip()
         profile.pinterest_app_secret = request.POST.get("pinterest_app_secret", "").strip()
@@ -160,6 +162,21 @@ def test_single_key(request):
                 return JsonResponse({"status": "error", "message": f"⚠️ Key valid, but '{model}' failed: {err_str[:120]}"})
         except Exception as e:
             return JsonResponse({"status": "error", "message": f"❌ Gemini error: {str(e)[:160]}"})
+
+    # ── Hugging Face ────────────────────────────────────────────────────────────
+    elif api_type == "hf":
+        try:
+            resp = requests.get(
+                "https://huggingface.co/api/whoami-v2",
+                headers={"Authorization": f"Bearer {value}"},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                name = resp.json().get("name", "user")
+                return JsonResponse({"status": "ok", "message": f"✅ Hugging Face connected as @{name}"})
+            return JsonResponse({"status": "error", "message": "❌ Invalid Hugging Face token"})
+        except Exception:
+            return JsonResponse({"status": "error", "message": "❌ Could not reach Hugging Face right now. Please try again."})
 
     # ── Pinterest Access Token ──────────────────────────────────────────────────
     elif api_type == "pinterest_token":
@@ -382,6 +399,8 @@ def settings_view(request):
         profile.telegram_chat_id = request.POST.get("telegram_chat_id", "").strip()
         profile.gemini_api_key = request.POST.get("gemini_api_key", "").strip()
         profile.gemini_model = request.POST.get("gemini_model", "gemini-2.5-flash").strip()
+        profile.hf_api_key = request.POST.get("hf_api_key", "").strip()
+        profile.hf_api_key = request.POST.get("hf_api_key", "").strip()
         profile.scraper_api_key = request.POST.get("scraper_api_key", "").strip()
         profile.pinterest_app_id = request.POST.get("pinterest_app_id", "").strip()
         profile.pinterest_app_secret = request.POST.get("pinterest_app_secret", "").strip()

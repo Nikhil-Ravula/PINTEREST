@@ -571,11 +571,93 @@ async def cmd_remind(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # Gemini AI image generation (Imagen) for "Without Link" flow
 # ======================================================================
 
-def generate_image_with_gemini(topic: str, description: str) -> bytes | None:
+def generate_image_prompt_with_gemini(topic: str, description: str) -> str:
     """
-    Use Google Gemini Imagen API to generate a Pinterest-worthy product image.
+    Use Gemini text model to convert a topic + user description/question
+    into a clean, vivid visual prompt for image generation models.
+    Falls back to a template prompt if Gemini fails.
+    """
+    fallback = (
+        f"A beautiful, high-quality Pinterest product photo of {topic}. "
+        f"Key features and style: {description}. "
+        "Professional studio lighting, clean minimal background, sharp focus, "
+        "lifestyle product photography, no text overlays."
+    )
+    try:
+        from google import genai as _genai
+        api_key = getattr(settings, "GEMINI_API_KEY", "")
+        if not api_key:
+            return fallback
+
+        model = getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash") or "gemini-2.5-flash"
+        client = _genai.Client(api_key=api_key)
+        system_prompt = (
+            f"Convert the following Pinterest pin topic and user notes into a single, "
+            f"vivid, visual image-generation prompt (max 60 words). "
+            f"Describe only what should be visible in a high-end product photograph "
+            f"(materials, colors, lighting, angle, background). "
+            f"Do NOT include questions, instructions, hashtags, or text overlays.\n\n"
+            f"Topic: {topic}\n"
+            f"User notes: {description}\n\n"
+            f"Return ONLY the image prompt."
+        )
+        resp = client.models.generate_content(model=model, contents=system_prompt)
+        prompt_text = (getattr(resp, "text", "") or "").strip().strip('"')
+        if prompt_text:
+            logger.info("Gemini generated image prompt: %s", prompt_text)
+            return prompt_text
+    except Exception as exc:
+        logger.warning("Gemini image prompt generation failed, using fallback: %s", exc)
+    return fallback
+
+
+def generate_image_with_huggingface(prompt: str, hf_key: str) -> bytes | None:
+    """Generate an image via Hugging Face Inference API (FLUX.1-schnell)."""
+    if not hf_key:
+        return None
+    try:
+        import requests as _req
+        resp = _req.post(
+            "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell",
+            headers={"Authorization": f"Bearer {hf_key}"},
+            json={"inputs": prompt},
+            timeout=60,
+        )
+        if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
+            return resp.content
+        logger.warning("Hugging Face image error HTTP %s: %s", resp.status_code, resp.text[:200])
+    except Exception as exc:
+        logger.warning("Hugging Face image generation failed: %s", exc)
+    return None
+
+
+def generate_image_with_gemini(topic: str, description: str, chat_id: str = "") -> bytes | None:
+    """
+    Generate a Pinterest-worthy product image using Gemini visual prompt +
+    Hugging Face FLUX.1-schnell (if user configured hf_api_key) or Gemini Imagen fallback.
     Returns raw image bytes, or None if generation fails.
     """
+    image_prompt = generate_image_prompt_with_gemini(topic, description)
+
+    # 1. Try Hugging Face FLUX.1-schnell using user's own hf_api_key (or .env fallback)
+    hf_key = ""
+    if chat_id:
+        try:
+            from pinapp.models import UserProfile
+            profile = UserProfile.objects.filter(telegram_chat_id=str(chat_id)).first()
+            if profile and profile.hf_api_key:
+                hf_key = profile.hf_api_key.strip()
+        except Exception:
+            pass
+    if not hf_key:
+        hf_key = getattr(settings, "HF_API_KEY", "").strip()
+
+    if hf_key:
+        hf_bytes = generate_image_with_huggingface(image_prompt, hf_key)
+        if hf_bytes:
+            return hf_bytes
+
+    # 2. Fallback to Google Gemini Imagen API
     try:
         from google import genai as _genai
         api_key = getattr(settings, "GEMINI_API_KEY", "")
@@ -584,14 +666,6 @@ def generate_image_with_gemini(topic: str, description: str) -> bytes | None:
             return None
 
         client = _genai.Client(api_key=api_key)
-
-        image_prompt = (
-            f"A beautiful, high-quality Pinterest product photo of: {topic}. "
-            f"Key features and style: {description}. "
-            "Professional studio lighting, clean white or minimal background, "
-            "sharp focus, vibrant colors, lifestyle product photography style, "
-            "square format, suitable for Pinterest. No text overlays."
-        )
 
         # Try Imagen 3 first, fall back to Imagen 2
         for model in ["imagen-3.0-generate-002", "imagen-3.0-generate-001", "imagegeneration@006"]:
@@ -725,7 +799,7 @@ async def execute_no_link_pin(chat_id, topic, description, reply_text, reply_pho
         try:
             image_bytes, copy = await asyncio.wait_for(
                 asyncio.gather(
-                    asyncio.to_thread(generate_image_with_gemini, topic, description),
+                    asyncio.to_thread(generate_image_with_gemini, topic, description, chat_id),
                     asyncio.to_thread(generate_copy_no_link, topic, description),
                 ),
                 timeout=60.0,

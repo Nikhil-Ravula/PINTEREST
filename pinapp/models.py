@@ -23,6 +23,9 @@ class UserProfile(models.Model):
     gemini_api_key = models.CharField(max_length=200, blank=True, default="")
     gemini_model = models.CharField(max_length=100, blank=True, default="gemini-2.5-flash")
 
+    # Hugging Face (optional — for AI image generation)
+    hf_api_key = models.CharField(max_length=200, blank=True, default="")
+
     # Scraper (optional — for bypassing Amazon blocks)
     scraper_api_key = models.CharField(max_length=200, blank=True, default="")
 
