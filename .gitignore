@@ -22,3 +22,7 @@ staticfiles/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Binaries / local tools
+*.exe
+ngrok.exe
