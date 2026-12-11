@@ -618,7 +618,7 @@ def generate_image_with_huggingface(prompt: str, hf_key: str) -> bytes | None:
     try:
         import requests as _req
         resp = _req.post(
-            "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell",
+            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
             headers={"Authorization": f"Bearer {hf_key}"},
             json={"inputs": prompt},
             timeout=60,
