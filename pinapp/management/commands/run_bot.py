@@ -612,22 +612,28 @@ def generate_image_prompt_with_gemini(topic: str, description: str) -> str:
 
 
 def generate_image_with_huggingface(prompt: str, hf_key: str) -> bytes | None:
-    """Generate an image via Hugging Face Inference API (FLUX.1-schnell)."""
+    """Generate an image via Hugging Face Inference API."""
     if not hf_key:
         return None
-    try:
-        import requests as _req
-        resp = _req.post(
-            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-            headers={"Authorization": f"Bearer {hf_key}"},
-            json={"inputs": prompt},
-            timeout=60,
-        )
-        if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
-            return resp.content
-        logger.warning("Hugging Face image error HTTP %s: %s", resp.status_code, resp.text[:200])
-    except Exception as exc:
-        logger.warning("Hugging Face image generation failed: %s", exc)
+    import requests as _req
+    models = [
+        "stabilityai/stable-diffusion-xl-base-1.0",
+        "black-forest-labs/FLUX.1-dev",
+        "ByteDance/SDXL-Lightning",
+    ]
+    for model in models:
+        try:
+            resp = _req.post(
+                f"https://router.huggingface.co/hf-inference/models/{model}",
+                headers={"Authorization": f"Bearer {hf_key}"},
+                json={"inputs": prompt},
+                timeout=60,
+            )
+            if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
+                return resp.content
+            logger.warning("Hugging Face (%s) HTTP %s: %s", model, resp.status_code, resp.text[:150])
+        except Exception as exc:
+            logger.warning("Hugging Face (%s) failed: %s", model, exc)
     return None
 
 
