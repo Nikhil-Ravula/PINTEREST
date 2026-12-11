@@ -497,6 +497,11 @@ def api_reset(request):
 
 # ── Telegram Webhook ───────────────────────────────────────────────────────────
 
+from collections import deque
+
+_PROCESSED_UPDATES = deque(maxlen=200)
+
+
 @csrf_exempt
 @require_http_methods(["POST"])
 def telegram_webhook_view(request):
@@ -510,6 +515,12 @@ def telegram_webhook_view(request):
         data = json.loads(request.body)
     except (json.JSONDecodeError, ValueError):
         return HttpResponseBadRequest("Invalid JSON.")
+
+    update_id = data.get("update_id")
+    if update_id is not None:
+        if update_id in _PROCESSED_UPDATES:
+            return HttpResponse("OK")
+        _PROCESSED_UPDATES.append(update_id)
 
     close_old_connections()
 
