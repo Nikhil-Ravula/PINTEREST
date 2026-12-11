@@ -1,0 +1,311 @@
+{% extends "pinapp/base.html" %}
+{% block title %}Setup — PinOrbit{% endblock %}
+{% block nav_setup %}active{% endblock %}
+{% block content %}
+<style>
+  .setup-wrap{max-width:760px;margin:0 auto}
+  .setup-header{text-align:center;margin-bottom:28px}
+  .section-title{font-size:12px;font-weight:700;color:var(--accent);text-transform:uppercase;
+    letter-spacing:.08em;margin:28px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+  .section-title:first-child{margin-top:0}
+  .api-row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  /* How-to guide box */
+  .guide-box{background:rgba(59,130,246,.07);border:1px solid rgba(59,130,246,.2);border-radius:10px;
+    padding:14px 16px;margin-top:10px;font-size:12px;color:#93c5fd;line-height:1.75}
+  .guide-box a{color:#60a5fa;text-decoration:underline;font-weight:600}
+  .guide-box ol,.guide-box ul{padding-left:18px;margin:6px 0 0}
+  .guide-box li{margin-bottom:3px}
+  .guide-box .guide-title{font-weight:700;color:var(--text);margin-bottom:8px;font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+  .guide-box .guide-body{display:none}
+  .guide-box.open .guide-body{display:block}
+  .guide-box .arrow{transition:.2s;display:inline-block}
+  .guide-box.open .arrow{transform:rotate(90deg)}
+  /* Test button + result */
+  .test-wrap{display:flex;align-items:center;gap:10px;margin-top:8px}
+  .btn-test{padding:6px 14px;border-radius:6px;font-size:11px;font-weight:700;
+    background:var(--surface2);border:1px solid var(--border);color:var(--text);cursor:pointer;
+    transition:.15s;white-space:nowrap}
+  .btn-test:hover{border-color:var(--accent);color:var(--accent)}
+  .test-result{font-size:12px;padding:5px 10px;border-radius:6px;display:none;flex:1}
+  .test-result.ok{background:rgba(34,197,94,.12);color:#4ade80;display:flex}
+  .test-result.error{background:rgba(230,0,35,.12);color:#ff8888;display:flex}
+  .test-result.missing{background:rgba(245,158,11,.12);color:#fbbf24;display:flex}
+  .test-result.loading{background:var(--surface2);color:var(--muted);display:flex}
+  /* Steps */
+  .setup-steps{display:flex;align-items:center;justify-content:center;gap:0;margin-bottom:32px}
+  .step{display:flex;align-items:center}
+  .step-dot{width:30px;height:30px;border-radius:50%;background:var(--surface);border:2px solid var(--border);
+    display:grid;place-items:center;font-size:11px;font-weight:700;position:relative;z-index:1}
+  .step-dot.active{background:var(--accent);border-color:var(--accent);color:#fff}
+  .step-dot.done{background:var(--green);border-color:var(--green);color:#fff}
+  .step-label{font-size:11px;color:var(--muted);margin:0 8px;white-space:nowrap}
+  .step-line{height:2px;width:48px;background:var(--border)}
+  .btn-block{width:100%;justify-content:center;padding:12px;font-size:14px}
+  @media(max-width:600px){.api-row{grid-template-columns:1fr}}
+</style>
+
+<div class="setup-wrap">
+  <div class="setup-header">
+    <div style="font-size:36px;margin-bottom:10px">🪐</div>
+    <h1 style="font-size:22px;font-weight:800;letter-spacing:-.04em">Set Up Your PinOrbit</h1>
+    <p style="color:var(--muted);margin-top:8px;font-size:13px">
+      Enter your API keys below. Click <strong style="color:var(--text)">🧪 Test</strong> next to each field to verify before saving.
+    </p>
+  </div>
+
+  <!-- Step indicators -->
+  <div class="setup-steps">
+    <div class="step">
+      <div class="step-dot active">1</div>
+      <span class="step-label">Enter Keys</span>
+    </div>
+    <div class="step-line"></div>
+    <div class="step">
+      <div class="step-dot">2</div>
+      <span class="step-label">Verify</span>
+    </div>
+    <div class="step-line"></div>
+    <div class="step">
+      <div class="step-dot">3</div>
+      <span class="step-label">Go!</span>
+    </div>
+  </div>
+
+  <form method="post" id="setup-form">
+    {% csrf_token %}
+
+    <!-- ─── GEMINI ─────────────────────────────────────────────────────── -->
+    <div class="card" style="margin-bottom:16px">
+      <div class="section-title" style="margin-top:0">🤖 Google Gemini AI</div>
+      <div class="api-row">
+        <div class="form-group">
+          <label class="form-label">Gemini API Key <span style="color:var(--accent)">*</span></label>
+          <input class="form-input" type="password" name="gemini_api_key" id="gemini_api_key"
+            value="{{ profile.gemini_api_key }}" placeholder="AIzaSy..." autocomplete="off">
+          <div class="test-wrap">
+            <button type="button" class="btn-test" onclick="testKey('gemini')">🧪 Test Key</button>
+            <div class="test-result" id="result-gemini"></div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Gemini Model</label>
+          <select class="form-input" name="gemini_model" id="gemini_model">
+            <option value="gemini-2.5-flash" {% if profile.gemini_model == "gemini-2.5-flash" or not profile.gemini_model %}selected{% endif %}>gemini-2.5-flash ⭐ Recommended</option>
+            <option value="gemini-2.0-flash" {% if profile.gemini_model == "gemini-2.0-flash" %}selected{% endif %}>gemini-2.0-flash</option>
+            <option value="gemini-1.5-flash" {% if profile.gemini_model == "gemini-1.5-flash" %}selected{% endif %}>gemini-1.5-flash</option>
+            <option value="gemini-1.5-pro"   {% if profile.gemini_model == "gemini-1.5-pro"   %}selected{% endif %}>gemini-1.5-pro</option>
+          </select>
+          <div class="form-hint">Use gemini-2.5-flash for best speed + quality</div>
+        </div>
+      </div>
+
+      <!-- How to get Gemini key -->
+      <div class="guide-box" id="guide-gemini">
+        <div class="guide-title" onclick="toggleGuide('guide-gemini')">
+          <span class="arrow">▶</span> How to get a free Gemini API key
+        </div>
+        <div class="guide-body">
+          <ol>
+            <li>Go to <a href="https://aistudio.google.com/app/apikey" target="_blank">aistudio.google.com/app/apikey</a></li>
+            <li>Sign in with your Google account</li>
+            <li>Click <strong>"Create API key"</strong></li>
+            <li>Select or create a Google Cloud project</li>
+            <li>Copy the key (starts with <code style="background:var(--surface2);padding:1px 5px;border-radius:4px">AIzaSy...</code>) and paste it above</li>
+          </ol>
+          <div style="margin-top:8px;color:var(--yellow)">⚠️ Free tier: 1,500 requests/day — plenty for personal use</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── PINTEREST ──────────────────────────────────────────────────── -->
+    <div class="card" style="margin-bottom:16px">
+      <div class="section-title" style="margin-top:0">📌 Pinterest API</div>
+      <div class="api-row">
+        <div class="form-group">
+          <label class="form-label">Pinterest App ID</label>
+          <input class="form-input" type="text" name="pinterest_app_id" id="pinterest_app_id"
+            value="{{ profile.pinterest_app_id }}" placeholder="1234567890">
+          <div class="form-hint">Found in your Pinterest app dashboard</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Pinterest App Secret</label>
+          <input class="form-input" type="password" name="pinterest_app_secret"
+            value="{{ profile.pinterest_app_secret }}" placeholder="••••••••" autocomplete="off">
+          <div class="form-hint">Never share this — treat it like a password</div>
+        </div>
+      </div>
+      <div class="form-group" style="margin-top:4px">
+        <label class="form-label">Pinterest Access Token <span style="color:var(--accent)">*</span></label>
+        <input class="form-input" type="password" name="pinterest_access_token" id="pinterest_access_token"
+          value="{{ profile.pinterest_access_token }}" placeholder="paste token here (or use Connect Pinterest after setup)" autocomplete="off">
+        <div class="form-hint" style="margin-bottom:6px">
+          💡 Easiest way: save this form first, then click <strong>"🔗 Connect Pinterest"</strong> in the sidebar — the token is fetched automatically
+        </div>
+        <div class="test-wrap">
+          <button type="button" class="btn-test" onclick="testKey('pinterest_token')">🧪 Test Token</button>
+          <div class="test-result" id="result-pinterest_token"></div>
+        </div>
+      </div>
+
+      <!-- How to get Pinterest keys -->
+      <div class="guide-box" id="guide-pinterest">
+        <div class="guide-title" onclick="toggleGuide('guide-pinterest')">
+          <span class="arrow">▶</span> How to get Pinterest App ID + Secret (step by step)
+        </div>
+        <div class="guide-body">
+          <ol>
+            <li>Go to <a href="https://developers.pinterest.com/apps/" target="_blank">developers.pinterest.com/apps</a></li>
+            <li>Click <strong>"Create app"</strong> (you need a Business account)</li>
+            <li>Fill in app name (e.g. "PinOrbit"), description, and website URL</li>
+            <li>Under <strong>Redirect URIs</strong>, add:
+              <code style="display:block;margin:4px 0;background:var(--surface);padding:4px 8px;border-radius:5px;font-size:11px;word-break:break-all">https://6049.pythonanywhere.com/pinterest/callback/</code>
+            </li>
+            <li>Save — your <strong>App ID</strong> and <strong>App Secret</strong> appear on the app detail page</li>
+            <li>For the <strong>Access Token</strong>: after saving this form, click <strong>"🔗 Connect Pinterest"</strong> in the sidebar for automatic OAuth</li>
+          </ol>
+          <div style="margin-top:8px">
+            Need a Business account? <a href="https://www.pinterest.com/business/create/" target="_blank">Convert for free here</a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── TELEGRAM ───────────────────────────────────────────────────── -->
+    <div class="card" style="margin-bottom:16px">
+      <div class="section-title" style="margin-top:0">📱 Telegram</div>
+      <div class="form-group">
+        <label class="form-label">Your Telegram Chat ID <span style="color:var(--accent)">*</span></label>
+        <input class="form-input" type="text" name="telegram_chat_id" id="telegram_chat_id"
+          value="{{ profile.telegram_chat_id }}" placeholder="123456789">
+        <div class="form-hint">This is YOUR personal ID, not the bot token</div>
+        <div class="test-wrap">
+          <button type="button" class="btn-test" onclick="testKey('telegram_chat')">🧪 Verify & Send Test Message</button>
+          <div class="test-result" id="result-telegram_chat"></div>
+        </div>
+      </div>
+
+      <!-- How to get Chat ID -->
+      <div class="guide-box" id="guide-telegram">
+        <div class="guide-title" onclick="toggleGuide('guide-telegram')">
+          <span class="arrow">▶</span> How to find your Telegram Chat ID
+        </div>
+        <div class="guide-body">
+          <ul>
+            <li><strong>Method 1 (easiest):</strong> Open Telegram → search for <a href="https://t.me/userinfobot" target="_blank">@userinfobot</a> → send any message → it replies with your numeric ID</li>
+            <li><strong>Method 2:</strong> Open Telegram → search for <a href="https://t.me/getmyid_bot" target="_blank">@getmyid_bot</a> → send /start → it shows your Chat ID</li>
+          </ul>
+          <div style="margin-top:8px;color:var(--yellow)">⚠️ You must start the PinOrbit bot first (<strong>/start</strong>) before the test message can reach you</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── SCRAPER + AMAZON ───────────────────────────────────────────── -->
+    <div class="card" style="margin-bottom:16px">
+      <div class="section-title" style="margin-top:0">🛒 Amazon &amp; Scraper <span style="font-size:10px;color:var(--muted);font-weight:400;text-transform:none">(optional)</span></div>
+      <div class="api-row">
+        <div class="form-group">
+          <label class="form-label">Scraper API Key</label>
+          <input class="form-input" type="password" name="scraper_api_key" id="scraper_api_key"
+            value="{{ profile.scraper_api_key }}" placeholder="optional" autocomplete="off">
+          <div class="form-hint">Bypasses Amazon bot-detection. Free tier = 1,000 req/month</div>
+          <div class="test-wrap">
+            <button type="button" class="btn-test" onclick="testKey('scraper')">🧪 Test Key</button>
+            <div class="test-result" id="result-scraper"></div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Amazon Region</label>
+          <select class="form-input" name="amazon_region">
+            <option value="IN" {% if profile.amazon_region == "IN" or not profile.amazon_region %}selected{% endif %}>🇮🇳 IN — Amazon India</option>
+            <option value="US" {% if profile.amazon_region == "US" %}selected{% endif %}>🇺🇸 US — Amazon USA</option>
+            <option value="UK" {% if profile.amazon_region == "UK" %}selected{% endif %}>🇬🇧 UK — Amazon UK</option>
+          </select>
+          <div class="form-hint">Which Amazon store to search for products</div>
+        </div>
+      </div>
+
+      <!-- How to get Scraper API key -->
+      <div class="guide-box" id="guide-scraper">
+        <div class="guide-title" onclick="toggleGuide('guide-scraper')">
+          <span class="arrow">▶</span> How to get a free Scraper API key
+        </div>
+        <div class="guide-body">
+          <ol>
+            <li>Go to <a href="https://www.scraperapi.com/?via=pinorbit" target="_blank">scraperapi.com</a></li>
+            <li>Click <strong>"Start for free"</strong> and create an account</li>
+            <li>Your API key is shown on the dashboard immediately</li>
+            <li>Free plan gives <strong>1,000 requests/month</strong> — enough for casual use</li>
+          </ol>
+          <div style="margin-top:8px;color:var(--muted)">If you don't set this, the bot will try to scrape Amazon directly — it may fail occasionally on rate-limited searches.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── BOT SETTINGS ───────────────────────────────────────────────── -->
+    <div class="card" style="margin-bottom:24px">
+      <div class="section-title" style="margin-top:0">⚙️ Bot Settings</div>
+      <div class="form-group">
+        <label class="form-label">Posting Reminder Interval (minutes)</label>
+        <input class="form-input" type="number" name="reminder_interval_minutes"
+          value="{{ profile.reminder_interval_minutes|default:30 }}" min="10" max="1440" style="max-width:200px">
+        <div class="form-hint">How often the bot reminds you to post (10 min to 24 hrs). Default: 30 mins.</div>
+      </div>
+    </div>
+
+    <button type="submit" class="btn btn-primary btn-block">
+      💾 Save Settings &amp; Continue →
+    </button>
+  </form>
+</div>
+
+<script>
+const CSRF = document.querySelector('[name=csrfmiddlewaretoken]').value;
+const TEST_URL = "{% url 'test_single_key' %}";
+
+function toggleGuide(id) {
+  const el = document.getElementById(id);
+  el.classList.toggle('open');
+}
+
+async function testKey(apiType) {
+  const resultEl = document.getElementById('result-' + apiType);
+  const fieldMap = {
+    'gemini':          'gemini_api_key',
+    'pinterest_token': 'pinterest_access_token',
+    'scraper':         'scraper_api_key',
+    'telegram_chat':   'telegram_chat_id',
+  };
+  const fieldId = fieldMap[apiType];
+  const value = document.getElementById(fieldId)?.value?.trim();
+
+  resultEl.className = 'test-result loading';
+  resultEl.textContent = '⏳ Testing…';
+
+  const body = { api_type: apiType, value };
+  if (apiType === 'gemini') {
+    body.model = document.getElementById('gemini_model')?.value || 'gemini-2.5-flash';
+  }
+
+  try {
+    const resp = await fetch(TEST_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    resultEl.className = 'test-result ' + (data.status || 'error');
+    resultEl.textContent = data.message || 'Unknown result';
+  } catch (err) {
+    resultEl.className = 'test-result error';
+    resultEl.textContent = '❌ Network error — check your connection';
+  }
+}
+
+// Auto-open guides that have no value saved yet
+document.addEventListener('DOMContentLoaded', () => {
+  {% if not profile.gemini_api_key %}toggleGuide('guide-gemini');{% endif %}
+  {% if not profile.pinterest_access_token %}toggleGuide('guide-pinterest');{% endif %}
+  {% if not profile.telegram_chat_id %}toggleGuide('guide-telegram');{% endif %}
+});
+</script>
+{% endblock %}

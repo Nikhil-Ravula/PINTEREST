@@ -1,0 +1,153 @@
+{% extends "pinapp/base.html" %}
+{% block title %}Settings — PinOrbit{% endblock %}
+{% block nav_settings %}active{% endblock %}
+
+{% block content %}
+<style>
+  @media(max-width:600px){
+    .settings-topbar-actions{flex-direction:column;width:100%}
+    .settings-topbar-actions .btn{width:100%;justify-content:center}
+  }
+</style>
+<div class="topbar">
+  <div>
+    <div class="page-title">Settings</div>
+    <div class="page-sub">Manage your API keys and bot preferences</div>
+  </div>
+  <div class="settings-topbar-actions" style="display:flex;gap:10px">
+    <a href="{% url 'test_apis' %}" class="btn btn-ghost btn-sm">🧪 Test APIs</a>
+    <a href="{% url 'pinterest_connect' %}" class="btn btn-primary btn-sm">🔗 Reconnect Pinterest</a>
+  </div>
+</div>
+
+<form method="post">
+{% csrf_token %}
+<div class="grid-2" style="gap:20px;align-items:start">
+
+  <!-- Left column -->
+  <div style="display:flex;flex-direction:column;gap:16px">
+
+    <div class="card">
+      <div class="card-title">🤖 Google Gemini AI</div>
+      <div class="form-group">
+        <label class="form-label">Gemini API Key</label>
+        <input class="form-input" type="password" name="gemini_api_key"
+          value="{{ profile.gemini_api_key }}" placeholder="AIza...">
+        <div class="form-hint">Get from <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--accent)">aistudio.google.com</a></div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Gemini Model</label>
+        <select class="form-input" name="gemini_model">
+          <option value="gemini-2.5-flash" {% if profile.gemini_model == "gemini-2.5-flash" or not profile.gemini_model %}selected{% endif %}>gemini-2.5-flash (Recommended)</option>
+          <option value="gemini-2.0-flash" {% if profile.gemini_model == "gemini-2.0-flash" %}selected{% endif %}>gemini-2.0-flash</option>
+          <option value="gemini-1.5-flash" {% if profile.gemini_model == "gemini-1.5-flash" %}selected{% endif %}>gemini-1.5-flash</option>
+          <option value="gemini-1.5-pro" {% if profile.gemini_model == "gemini-1.5-pro" %}selected{% endif %}>gemini-1.5-pro</option>
+        </select>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="dot {% if profile.has_gemini %}dot-green{% else %}dot-red{% endif %}"></span>
+        <span style="font-size:12px;color:var(--muted)">
+          {% if profile.has_gemini %}API key configured{% else %}Not configured{% endif %}
+        </span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📌 Pinterest API</div>
+      <div class="form-group">
+        <label class="form-label">App ID</label>
+        <input class="form-input" type="text" name="pinterest_app_id"
+          value="{{ profile.pinterest_app_id }}" placeholder="1234567">
+      </div>
+      <div class="form-group">
+        <label class="form-label">App Secret</label>
+        <input class="form-input" type="password" name="pinterest_app_secret"
+          value="{{ profile.pinterest_app_secret }}" placeholder="••••••••">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Access Token</label>
+        <input class="form-input" type="password" name="pinterest_access_token"
+          value="{{ profile.pinterest_access_token }}" placeholder="paste token here">
+        <div class="form-hint">Or use the button above to reconnect via OAuth automatically</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="dot {% if profile.has_pinterest %}dot-green{% else %}dot-red{% endif %}"></span>
+        <span style="font-size:12px;color:var(--muted)">
+          {% if profile.has_pinterest %}Pinterest connected{% else %}Not connected{% endif %}
+        </span>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Right column -->
+  <div style="display:flex;flex-direction:column;gap:16px">
+
+    <div class="card">
+      <div class="card-title">📱 Telegram</div>
+      <div class="form-group">
+        <label class="form-label">Your Telegram Chat ID</label>
+        <input class="form-input" type="text" name="telegram_chat_id"
+          value="{{ profile.telegram_chat_id }}" placeholder="123456789">
+        <div class="form-hint">Send /start to @userinfobot on Telegram to find your Chat ID</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="dot {% if profile.has_telegram %}dot-green{% else %}dot-yellow{% endif %}"></span>
+        <span style="font-size:12px;color:var(--muted)">
+          {% if profile.has_telegram %}Chat ID: {{ profile.telegram_chat_id }}{% else %}Not set{% endif %}
+        </span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🛒 Amazon & Scraper</div>
+      <div class="form-group">
+        <label class="form-label">Scraper API Key (optional)</label>
+        <input class="form-input" type="password" name="scraper_api_key"
+          value="{{ profile.scraper_api_key }}" placeholder="optional — bypasses Amazon blocks">
+        <div class="form-hint">Get from <a href="https://www.scraperapi.com" target="_blank" style="color:var(--accent)">scraperapi.com</a> (free tier available)</div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Amazon Region</label>
+        <select class="form-input" name="amazon_region">
+          <option value="IN" {% if profile.amazon_region == "IN" %}selected{% endif %}>🇮🇳 IN — Amazon India</option>
+          <option value="US" {% if profile.amazon_region == "US" %}selected{% endif %}>🇺🇸 US — Amazon USA</option>
+          <option value="UK" {% if profile.amazon_region == "UK" %}selected{% endif %}>🇬🇧 UK — Amazon UK</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">⚙️ Bot Settings</div>
+      <div class="form-group">
+        <label class="form-label">Posting Reminder Interval (minutes)</label>
+        <input class="form-input" type="number" name="reminder_interval_minutes"
+          value="{{ profile.reminder_interval_minutes }}" min="10" max="1440">
+        <div class="form-hint">How often the bot sends a posting reminder via Telegram (10–1440 mins)</div>
+      </div>
+    </div>
+
+    <div class="card" style="background:rgba(230,0,35,.06);border-color:rgba(230,0,35,.2)">
+      <div class="card-title" style="color:var(--accent2)">⚠️ Danger Zone</div>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:12px">Reset your sent products history. This allows the bot to re-send the same products again.</p>
+      <form method="post" action="{% url 'api_reset' %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-ghost btn-sm"
+          onclick="return confirm('Clear all sent product history?')"
+          style="border-color:rgba(230,0,35,.4);color:var(--accent2)">
+          🗑️ Clear Product History
+        </button>
+      </form>
+    </div>
+
+  </div>
+</div>
+
+<div style="margin-top:20px;text-align:right">
+  <button type="submit" class="btn btn-primary" style="padding:11px 28px;font-size:14px">
+    💾 Save All Settings
+  </button>
+</div>
+</form>
+{% endblock %}
+

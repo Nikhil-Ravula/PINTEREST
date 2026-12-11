@@ -1,0 +1,137 @@
+{% extends "pinapp/base.html" %}
+{% block title %}Test APIs — PinOrbit{% endblock %}
+{% block nav_setup %}active{% endblock %}
+{% block content %}
+<style>
+  .setup-wrap{max-width:640px;margin:0 auto}
+  .result-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-bottom:12px}
+  .result-row{display:flex;align-items:flex-start;gap:14px;padding:16px 20px}
+  .result-icon{font-size:22px;flex-shrink:0;padding-top:1px}
+  .result-name{font-weight:700;font-size:13px}
+  .result-msg{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+  .result-status{margin-left:auto;flex-shrink:0;font-size:20px;padding-top:1px}
+  .result-fix{display:inline-block;margin-top:6px;font-size:11px;color:var(--accent);
+    background:rgba(230,0,35,.1);border:1px solid rgba(230,0,35,.2);padding:3px 10px;
+    border-radius:20px;text-decoration:none;font-weight:600}
+  .result-fix:hover{background:rgba(230,0,35,.2)}
+  .summary-box{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:24px;
+    text-align:center;margin-bottom:20px}
+  .btn-block{width:100%;justify-content:center;padding:12px}
+  .status-ok{color:var(--green)}
+  .status-error{color:#ff6b6b}
+  .status-missing{color:var(--yellow)}
+</style>
+
+<div class="setup-wrap">
+  <div style="text-align:center;margin-bottom:24px">
+    <div style="font-size:36px;margin-bottom:10px">🧪</div>
+    <h1 style="font-size:22px;font-weight:800;letter-spacing:-.04em">API Connection Test</h1>
+    <p style="color:var(--muted);margin-top:8px;font-size:13px">
+      Live verification of all your API keys
+    </p>
+  </div>
+
+  <!-- Summary banner -->
+  <div class="summary-box">
+    {% if all_ok %}
+      <div style="font-size:40px;margin-bottom:10px">🎉</div>
+      <div style="font-size:17px;font-weight:800;color:var(--green)">All systems go!</div>
+      <div style="color:var(--muted);font-size:13px;margin-top:6px">Your APIs are configured and working. You're ready to post pins!</div>
+    {% else %}
+      <div style="font-size:40px;margin-bottom:10px">⚠️</div>
+      <div style="font-size:17px;font-weight:800;color:var(--yellow)">Some issues found</div>
+      <div style="color:var(--muted);font-size:13px;margin-top:6px">Fix the errors below and test again</div>
+    {% endif %}
+  </div>
+
+  <!-- Gemini -->
+  <div class="result-card">
+    <div class="result-row">
+      <div class="result-icon">🤖</div>
+      <div style="flex:1">
+        <div class="result-name">Google Gemini AI</div>
+        <div class="result-msg">{{ results.gemini.message }}</div>
+        {% if results.gemini.status == "error" or results.gemini.status == "missing" %}
+          <a href="https://aistudio.google.com/app/apikey" target="_blank" class="result-fix">
+            🔑 Get API key at aistudio.google.com →
+          </a>
+        {% endif %}
+      </div>
+      <div class="result-status status-{{ results.gemini.status }}">
+        {% if results.gemini.status == "ok" %}✅{% elif results.gemini.status == "error" %}❌{% else %}⚠️{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Pinterest -->
+  <div class="result-card">
+    <div class="result-row">
+      <div class="result-icon">📌</div>
+      <div style="flex:1">
+        <div class="result-name">Pinterest API</div>
+        <div class="result-msg">{{ results.pinterest.message }}</div>
+        {% if results.pinterest.status == "error" %}
+          <a href="{% url 'pinterest_connect' %}" class="result-fix">🔗 Reconnect Pinterest via OAuth →</a>
+        {% elif results.pinterest.status == "missing" %}
+          <a href="{% url 'setup_wizard' %}" class="result-fix">⚙️ Add Pinterest token in Setup →</a>
+        {% endif %}
+      </div>
+      <div class="result-status status-{{ results.pinterest.status }}">
+        {% if results.pinterest.status == "ok" %}✅{% elif results.pinterest.status == "error" %}❌{% else %}⚠️{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Telegram -->
+  <div class="result-card">
+    <div class="result-row">
+      <div class="result-icon">📱</div>
+      <div style="flex:1">
+        <div class="result-name">Telegram Bot</div>
+        <div class="result-msg">{{ results.telegram.message }}</div>
+        {% if results.telegram.status != "ok" %}
+          <a href="https://t.me/userinfobot" target="_blank" class="result-fix">💬 Find your Chat ID via @userinfobot →</a>
+        {% endif %}
+      </div>
+      <div class="result-status status-{{ results.telegram.status }}">
+        {% if results.telegram.status == "ok" %}✅{% elif results.telegram.status == "error" %}❌{% else %}⚠️{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Scraper API -->
+  <div class="result-card">
+    <div class="result-row">
+      <div class="result-icon">🕷️</div>
+      <div style="flex:1">
+        <div class="result-name">Scraper API <span style="font-size:10px;font-weight:400;color:var(--muted)">(optional)</span></div>
+        <div class="result-msg">{{ results.scraper.message }}</div>
+        {% if results.scraper.status == "error" %}
+          <a href="https://www.scraperapi.com" target="_blank" class="result-fix">🛒 Get free key at scraperapi.com →</a>
+        {% elif results.scraper.status == "missing" %}
+          <div style="font-size:11px;color:var(--muted);margin-top:5px">Not required — bot will scrape Amazon directly (may occasionally fail)</div>
+        {% endif %}
+      </div>
+      <div class="result-status status-{{ results.scraper.status }}">
+        {% if results.scraper.status == "ok" %}✅{% elif results.scraper.status == "error" %}❌{% else %}➖{% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Action buttons -->
+  <div style="display:flex;gap:12px;margin-top:20px">
+    <a href="{% url 'setup_wizard' %}" class="btn btn-ghost" style="flex:1;justify-content:center">
+      ← Edit Settings
+    </a>
+    {% if all_ok %}
+      <a href="{% url 'dashboard' %}" class="btn btn-primary" style="flex:2;justify-content:center">
+        🚀 Go to Dashboard →
+      </a>
+    {% else %}
+      <a href="{% url 'test_apis' %}" class="btn btn-primary" style="flex:2;justify-content:center">
+        🔄 Test Again
+      </a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

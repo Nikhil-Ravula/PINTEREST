@@ -1,0 +1,165 @@
+{% extends "pinapp/base.html" %}
+{% block title %}Dashboard — PinOrbit{% endblock %}
+{% block nav_dashboard %}active{% endblock %}
+
+{% block content %}
+<style>
+  @media(max-width:600px){
+    .dash-actions{flex-wrap:wrap}
+    .dash-actions .btn,.dash-actions form{flex:1 1 calc(50% - 4px);min-width:0}
+    .dash-actions .btn,.dash-actions form button{width:100%;justify-content:center}
+    .status-bar{flex-direction:column;align-items:flex-start;gap:10px}
+  }
+</style>
+
+<div class="topbar">
+  <div>
+    <div class="page-title">Dashboard</div>
+    <div class="page-sub">Welcome back, {{ user.username }} 👋</div>
+  </div>
+  <div class="dash-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+    <a href="{% url 'setup_wizard' %}" class="btn btn-ghost btn-sm">🔧 API Keys</a>
+    <a href="{% url 'test_apis' %}" class="btn btn-ghost btn-sm">🧪 Test</a>
+    <a href="{% url 'pinterest_connect' %}" class="btn btn-ghost btn-sm">🔗 Pinterest</a>
+    <form method="post" action="{% url 'trigger_reminder' %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-primary btn-sm">⚡ Remind</button>
+    </form>
+  </div>
+</div>
+
+<!-- Status Bar -->
+<div class="card" style="margin-bottom:18px;padding:14px 20px;display:flex;align-items:center;gap:24px;flex-wrap:wrap">
+  <div style="display:flex;align-items:center;gap:8px;font-size:12px">
+    <span class="dot {% if profile.has_gemini %}dot-green{% else %}dot-red{% endif %}"></span>
+    <span style="color:var(--muted)">Gemini AI</span>
+    <span class="badge {% if profile.has_gemini %}badge-green{% else %}badge-red{% endif %}">
+      {% if profile.has_gemini %}Connected{% else %}Not set{% endif %}
+    </span>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;font-size:12px">
+    <span class="dot {% if profile.has_pinterest %}dot-green{% else %}dot-red{% endif %}"></span>
+    <span style="color:var(--muted)">Pinterest</span>
+    <span class="badge {% if profile.has_pinterest %}badge-green{% else %}badge-red{% endif %}">
+      {% if profile.has_pinterest %}Connected{% else %}Not set{% endif %}
+    </span>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;font-size:12px">
+    <span class="dot {% if profile.has_telegram %}dot-green{% else %}dot-yellow{% endif %}"></span>
+    <span style="color:var(--muted)">Telegram</span>
+    <span class="badge {% if profile.has_telegram %}badge-green{% else %}badge-yellow{% endif %}">
+      {% if profile.has_telegram %}Chat ID set{% else %}Not set{% endif %}
+    </span>
+  </div>
+  {% if pending %}
+  <div style="margin-left:auto">
+    <span class="badge badge-yellow">⏳ Pin pending in Telegram</span>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Stats -->
+<div class="grid-4" style="margin-bottom:20px">
+  <div class="card">
+    <div class="stat-value">{{ total_pins }}</div>
+    <div class="stat-label">Total Pins</div>
+    <div class="stat-delta">all time</div>
+  </div>
+  <div class="card">
+    <div class="stat-value">{{ boards_used|length }}</div>
+    <div class="stat-label">Boards Used</div>
+    <div class="stat-delta">unique boards</div>
+  </div>
+  <div class="card">
+    <div class="stat-value">{{ this_week|length }}</div>
+    <div class="stat-label">This Week</div>
+    <div class="stat-delta">last 7 pins</div>
+  </div>
+  <div class="card">
+    <div class="stat-value">{{ profile.reminder_interval_minutes }}m</div>
+    <div class="stat-label">Reminder</div>
+    <div class="stat-delta">interval</div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <!-- Recent Pins -->
+  <div class="card">
+    <div class="card-title">📋 Recent Pins
+      <a href="{% url 'pin_history' %}" class="btn btn-ghost btn-sm" style="margin-left:auto;font-size:11px">View all</a>
+    </div>
+    {% if recent_pins %}
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Title</th>
+            <th>Board</th>
+            <th>When</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for pin in recent_pins %}
+          <tr>
+            <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+              {% if pin.pin_url %}<a href="{{ pin.pin_url }}" target="_blank" style="color:var(--accent)">{{ pin.title|truncatechars:40 }}</a>
+              {% else %}{{ pin.title|truncatechars:40 }}{% endif %}
+            </td>
+            <td><span class="badge badge-blue">{{ pin.board_name|truncatechars:20 }}</span></td>
+            <td style="color:var(--muted);white-space:nowrap;font-size:12px">{{ pin.published_at|timesince }} ago</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <div class="empty">
+        <div class="empty-icon">📌</div>
+        <div class="empty-title">No pins yet</div>
+        <p style="font-size:12px">Start by sending <code style="background:var(--surface2);padding:2px 6px;border-radius:4px">/new</code> to your Telegram bot</p>
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- How it works -->
+  <div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-title">🤖 Bot Commands</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;gap:10px;padding:9px 11px;background:var(--surface2);border-radius:8px;align-items:center">
+          <code style="font-size:11px;color:var(--accent);font-family:'JetBrains Mono',monospace;width:72px;flex-shrink:0">/new</code>
+          <span style="font-size:12px;color:var(--muted)">Start a new pin — asks for topic then With/Without link</span>
+        </div>
+        <div style="display:flex;gap:10px;padding:9px 11px;background:var(--surface2);border-radius:8px;align-items:center">
+          <code style="font-size:11px;color:var(--accent);font-family:'JetBrains Mono',monospace;width:72px;flex-shrink:0">/cancel</code>
+          <span style="font-size:12px;color:var(--muted)">Cancel the current pin flow</span>
+        </div>
+        <div style="display:flex;gap:10px;padding:9px 11px;background:var(--surface2);border-radius:8px;align-items:center">
+          <code style="font-size:11px;color:var(--accent);font-family:'JetBrains Mono',monospace;width:72px;flex-shrink:0">/stats</code>
+          <span style="font-size:12px;color:var(--muted)">Show your pin count and stats</span>
+        </div>
+        <div style="display:flex;gap:10px;padding:9px 11px;background:var(--surface2);border-radius:8px;align-items:center">
+          <code style="font-size:11px;color:var(--accent);font-family:'JetBrains Mono',monospace;width:72px;flex-shrink:0">/remind</code>
+          <span style="font-size:12px;color:var(--muted)">Trigger a posting reminder now</span>
+        </div>
+        <div style="display:flex;gap:10px;padding:9px 11px;background:var(--surface2);border-radius:8px;align-items:center">
+          <code style="font-size:11px;color:var(--accent);font-family:'JetBrains Mono',monospace;width:72px;flex-shrink:0">/reset</code>
+          <span style="font-size:12px;color:var(--muted)">Clear posted product history</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📌 Boards in Use</div>
+      {% if boards_used %}
+        <div style="display:flex;flex-wrap:wrap;gap:7px">
+          {% for board in boards_used %}
+            <span class="badge badge-blue">{{ board }}</span>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p style="color:var(--muted);font-size:12px">No boards used yet. Post your first pin!</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+

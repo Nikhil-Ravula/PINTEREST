@@ -1,0 +1,49 @@
+{% extends "pinapp/base.html" %}
+{% block title %}Login — PinOrbit{% endblock %}
+{% block auth_content %}
+<style>
+  body{background:#0f1117;display:flex;align-items:center;justify-content:center;min-height:100vh}
+  .auth-wrap{width:100%;max-width:420px;padding:24px 16px}
+  .auth-brand{text-align:center;margin-bottom:32px}
+  .auth-icon{font-size:40px;margin-bottom:10px}
+  .auth-title{font-size:26px;font-weight:800;letter-spacing:-.05em}
+  .auth-sub{color:#8b90a8;margin-top:6px;font-size:13px}
+  .auth-card{background:#1a1d27;border:1px solid #2e3348;border-radius:16px;padding:28px}
+  .auth-footer{text-align:center;margin-top:18px;color:#8b90a8;font-size:13px}
+  .auth-footer a{color:#e60023;font-weight:600}
+  .btn-block{width:100%;justify-content:center;padding:12px}
+  .divider{display:flex;align-items:center;gap:12px;margin:18px 0;color:#8b90a8;font-size:12px}
+  .divider::before,.divider::after{content:'';flex:1;height:1px;background:#2e3348}
+</style>
+<div class="auth-wrap">
+  <div class="auth-brand">
+    <div class="auth-icon">🪐</div>
+    <div class="auth-title">PinOrbit</div>
+    <div class="auth-sub">AI-powered Pinterest automation</div>
+  </div>
+  <div class="auth-card">
+    <h2 style="font-size:17px;font-weight:700;margin-bottom:20px">Sign in to your account</h2>
+    {% if messages %}
+      {% for message in messages %}
+        <div class="alert alert-{{ message.tags }}" style="margin-bottom:16px">⚠️ {{ message }}</div>
+      {% endfor %}
+    {% endif %}
+    <form method="post">
+      {% csrf_token %}
+      <div class="form-group">
+        <label class="form-label">Username</label>
+        <input class="form-input" type="text" name="username" placeholder="your_username" required autofocus>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password</label>
+        <input class="form-input" type="password" name="password" placeholder="••••••••" required>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block" style="margin-top:8px">Sign In →</button>
+    </form>
+  </div>
+  <div class="auth-footer">
+    Don't have an account? <a href="{% url 'register' %}">Create one free</a>
+  </div>
+</div>
+{% endblock %}
+

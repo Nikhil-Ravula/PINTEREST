@@ -1,18 +1,32 @@
 """
-Telegram bot that listens for /new commands and sends fresh Pinterest product pins.
+Telegram bot for Pinterest affiliate pin creation.
 
 Usage:
     python manage.py run_bot
 
 Bot commands (send these in Telegram):
-    /start  - Show welcome message and available commands
-    /new    - Get 1 new trending product pin
-    /new 3  - Get 3 new product pins
-    /stats  - Show how many products have been sent
-    /reset  - Clear sent product history (allows re-sending)
+    /start   - Show welcome message and available commands
+    /new     - Start a new pin creation flow (ask for topic)
+    /cancel  - Cancel the current pending product / flow
+    /stats   - Show how many products have been sent
+    /reset   - Clear sent product history (allows re-sending)
+    /remind  - Trigger the interactive posting check-in
+    /help    - Show all commands
+
+New flow:
+    1. /new  → bot asks: "What topic do you want to pin?"
+    2. User types a topic (e.g. "smartwatch", "laptop stand", "home decor")
+    3. Bot asks: "With link or Without link?"
+       - WITH LINK  → Searches Amazon for a product → shows photo → board selection
+                    → user pastes affiliate link → publishes pin
+       - WITHOUT LINK → Bot asks: "Describe what this [topic] should have"
+                       → User describes features/style
+                       → Gemini AI generates an image + SEO copy
+                       → Bot shows the image → board selection → publishes pin
 """
 
 import asyncio
+import base64
 import io
 import logging
 import re
@@ -27,7 +41,7 @@ from telegram.ext import (
     CallbackQueryHandler, ContextTypes, filters
 )
 
-from pinapp.models import SentProduct, PendingPin
+from pinapp.models import SentProduct, PendingPin, PublishedPin
 from pinapp.pinterest import publish_pin_to_pinterest, get_configured_boards
 from .automate_pins import Command as AutomateCommand, AMAZON_DOMAINS
 from .create_pin import Command as CreatePinCommand
@@ -158,32 +172,39 @@ def _resolve_category(name):
     return CATEGORY_ALIASES.get(key)
 
 
-def find_new_products(count, category=None):
+# ======================================================================
+# Per-chat conversation state  (key = chat_id string)
+# Each entry is a dict with keys: step, topic, pin_type
+#   step values: "awaiting_topic" | "awaiting_pin_type" | "awaiting_description"
+#                "awaiting_board" | "awaiting_link"
+# ======================================================================
+USER_FLOW: dict[str, dict] = {}
+
+
+def find_new_products(count, category=None, free_topic=None):
     """
-    Search Amazon using curated topics and return products
-    whose ASINs have never been sent before.
-    Optionally filter by category.
+    Search Amazon using curated topics (or a free-text topic) and return
+    products whose ASINs have never been sent before.
     """
     import random
 
     automate = AutomateCommand()
-    automate.stdout = io.StringIO()  # Suppress console output
+    automate.stdout = io.StringIO()
 
-    # Load already-sent ASINs from database
     sent_asins = set(SentProduct.objects.values_list("asin", flat=True))
-
     region = getattr(settings, "AMAZON_REGION", "US").upper()
     domain = AMAZON_DOMAINS.get(region, "www.amazon.com")
 
-    # Pick topics: if category specified, use its topics; otherwise pick one random category
-    if category and category in CATEGORIES:
+    # If a free topic is given, use it directly as the search query
+    if free_topic:
+        topics = [free_topic, f"best {free_topic}", f"{free_topic} amazon"]
+    elif category and category in CATEGORIES:
         topics = list(CATEGORIES[category]["topics"])
     else:
         chosen_cat = random.choice(list(CATEGORIES.keys()))
         topics = list(CATEGORIES[chosen_cat]["topics"])
 
     random.shuffle(topics)
-    # Test at most 3 candidate topics to ensure fast responses and avoid hanging
     topics = topics[:3]
 
     new_products = []
@@ -228,26 +249,27 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /start — show welcome message."""
     total_sent = await asyncio.to_thread(SentProduct.objects.count)
 
-    cat_lines = "\n".join(
-        f"  /new {key} - {cat['label']}" for key, cat in CATEGORIES.items()
-    )
-
     await update.message.reply_text(
-        f"<b>Pin Orbit | Pinterest Affiliate Bot</b>\n\n"
+        f"🪐 <b>Pin Orbit | Pinterest AI Pin Bot</b>\n\n"
         f"<b>How it works:</b>\n"
-        f"1. Send <code>/new</code> (or <code>/new phones</code>) to find a product.\n"
-        f"2. Bot replies with the product image and normal Amazon link.\n"
-        f"3. <b>Reply with your affiliate link</b> (e.g. <code>https://amzn.to/...</code>).\n"
-        f"4. Bot creates the Pin on Pinterest and replies with all pin data!\n\n"
+        f"1️⃣ Send <code>/new</code> — bot asks: <i>What topic do you want to pin?</i>\n"
+        f"2️⃣ Type your topic (e.g. <code>smartwatch</code>, <code>home decor</code>)\n"
+        f"3️⃣ Choose: 🔗 <b>With Link</b> or ✨ <b>Without Link (AI Image)</b>\n\n"
+        f"<b>🔗 With Link flow:</b>\n"
+        f"  → Bot searches Amazon India for your topic\n"
+        f"  → Shows product photo + board selection\n"
+        f"  → You paste your affiliate link → Pin published! ✅\n\n"
+        f"<b>✨ Without Link flow:</b>\n"
+        f"  → Bot asks: <i>Describe what this [topic] should have</i>\n"
+        f"  → Gemini AI generates a custom image + SEO copy\n"
+        f"  → Choose board → Pin published! ✅\n\n"
         f"<b>Commands:</b>\n"
-        f"/new - Find 1 product\n"
-        f"/new [category] - Find by category\n"
-        f"/cancel - Cancel pending product\n"
-        f"/stats - Products sent so far\n"
-        f"/reset - Clear sent history\n\n"
-        f"<b>Categories:</b>\n"
-        f"{cat_lines}\n\n"
-        f"Total unique products sent: <b>{total_sent}</b>",
+        f"/new — Start a new pin\n"
+        f"/cancel — Cancel current pin / flow\n"
+        f"/stats — Products posted so far\n"
+        f"/reset — Clear posting history\n"
+        f"/remind — Posting reminder check-in\n\n"
+        f"Total unique products posted: <b>{total_sent}</b>",
         parse_mode=ParseMode.HTML,
     )
 
@@ -291,12 +313,17 @@ async def cmd_reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 ACTIVE_SEARCHES = {}
 
+# Stores AI-generated image bytes keyed by chat_id
+GENERATED_IMAGES: dict[str, bytes | None] = {}
 
-async def execute_product_search(chat_id, reply_text, reply_photo, category=None, cat_label="random"):
-    """Execute product search, generate SEO copy, and present board selection."""
+
+async def execute_product_search(chat_id, reply_text, reply_photo, category=None, cat_label="random", free_topic=None):
+    """
+    Execute product search, generate SEO copy, and present board selection.
+    If free_topic is set, it is used as the Amazon search query directly.
+    """
     now = time.time()
     last_search = ACTIVE_SEARCHES.get(chat_id)
-    # If a search started less than 45 seconds ago, tell user to wait
     if last_search and (now - last_search) < 45:
         await reply_text(
             "⏳ <b>A product search is already running!</b>\n"
@@ -305,23 +332,25 @@ async def execute_product_search(chat_id, reply_text, reply_photo, category=None
         )
         return
 
+    # Build the display label for the status message
+    search_label = free_topic if free_topic else cat_label
     ACTIVE_SEARCHES[chat_id] = now
     status_msg = await reply_text(
-        f"🔍 Searching Amazon India for a fresh <b>{CreatePinCommand._escape_html(cat_label)}</b> product...\nThis may take 10–20 seconds.",
+        f"🔍 Searching Amazon India for: <b>{CreatePinCommand._escape_html(search_label)}</b>...\nThis may take 10–20 seconds.",
         parse_mode=ParseMode.HTML,
     )
 
     try:
         try:
             products = await asyncio.wait_for(
-                asyncio.to_thread(find_new_products, 1, category),
+                asyncio.to_thread(find_new_products, 1, category, free_topic),
                 timeout=35.0,
             )
         except asyncio.TimeoutError:
             logger.warning(f"Amazon product search timed out after 35s for chat {chat_id}")
             await status_msg.edit_text(
-                f"⚠️ Search for <b>{CreatePinCommand._escape_html(cat_label)}</b> took too long.\n\n"
-                f"Amazon India may be busy. Please tap a specific category like <b>Home Decor</b> or send <code>/new homedecor</code> to try again!",
+                f"⚠️ Search for <b>{CreatePinCommand._escape_html(search_label)}</b> took too long.\n\n"
+                f"Amazon India may be busy. Please try again or use /new to pick a different topic!",
                 parse_mode=ParseMode.HTML,
             )
             return
@@ -426,52 +455,31 @@ async def execute_product_search(chat_id, reply_text, reply_photo, category=None
 
 
 async def cmd_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle /new [category] — find 1 product and ask user for affiliate link."""
+    """Handle /new — start the new pin creation flow by asking the user for a topic."""
     chat_id = str(update.effective_chat.id)
-    # If a previous search was running for more than 30s, clear it so /new is immediately responsive
-    now = time.time()
-    if chat_id in ACTIVE_SEARCHES and (now - ACTIVE_SEARCHES[chat_id]) > 30:
-        ACTIVE_SEARCHES.pop(chat_id, None)
-    category = None
-    cat_label = "random"
 
-    args = list(context.args) if context.args else []
+    # Clear any stale state
+    USER_FLOW.pop(chat_id, None)
+    ACTIVE_SEARCHES.pop(chat_id, None)
 
-    if args:
-        resolved = _resolve_category(args[0])
-        if resolved:
-            category = resolved
-            cat_label = CATEGORIES[resolved]["label"]
-        elif len(args) >= 2:
-            resolved = _resolve_category(f"{args[0]} {args[1]}")
-            if resolved:
-                category = resolved
-                cat_label = CATEGORIES[resolved]["label"]
-            else:
-                cat_list = ", ".join(CATEGORIES.keys())
-                await update.message.reply_text(
-                    f"Unknown category: <b>{args[0]}</b>\n\n"
-                    f"Available: {cat_list}\n"
-                    f"Usage: /new [category]",
-                    parse_mode=ParseMode.HTML,
-                )
-                return
-        else:
-            cat_list = ", ".join(CATEGORIES.keys())
-            await update.message.reply_text(
-                f"Unknown category: <b>{args[0]}</b>\n\n"
-                f"Available: {cat_list}\n"
-                f"Usage: /new [category]",
-                parse_mode=ParseMode.HTML,
-            )
-            return
+    # Cancel any existing pending pin silently
+    def _clear_pending():
+        PendingPin.objects.filter(chat_id=chat_id).delete()
+    await asyncio.to_thread(_clear_pending)
 
-    await execute_product_search(
-        chat_id=chat_id,
-        reply_text=update.message.reply_text,
-        reply_photo=update.message.reply_photo,
-        category=category,
-        cat_label=cat_label,
+    USER_FLOW[chat_id] = {"step": "awaiting_topic"}
+
+    await update.message.reply_text(
+        "🪐 <b>Pin Orbit — New Pin</b>\n\n"
+        "🔎 <b>What topic do you want to create a pin for?</b>\n\n"
+        "Just type freely — examples:\n"
+        "  • <code>smartwatch</code>\n"
+        "  • <code>laptop stand</code>\n"
+        "  • <code>home decor</code>\n"
+        "  • <code>wireless earbuds</code>\n"
+        "  • <code>phone case aesthetic</code>\n\n"
+        "<i>(Send /cancel at any time to stop)</i>",
+        parse_mode=ParseMode.HTML,
     )
 
 
@@ -490,26 +498,21 @@ def build_reminder_menu():
     return text, InlineKeyboardMarkup(keyboard)
 
 
-def build_topic_menu():
-    """Build category selection buttons when user says Yes to posting."""
+def build_pin_type_menu(topic: str):
+    """Ask user: 'With link' (Amazon search) or 'Without link' (AI image generation)."""
+    escaped = CreatePinCommand._escape_html(topic)
     text = (
-        "🎯 <b>Choose a category for your Pin:</b>\n\n"
-        "Tap a topic below, or choose <b>Any</b> to let me pick a trending product!"
+        f"🎯 <b>Topic:</b> {escaped}\n\n"
+        "How do you want to create this pin?\n\n"
+        "🔗 <b>With Link</b> — I'll search Amazon India for a real product, "
+        "you paste your affiliate link, and we publish the pin.\n\n"
+        "✨ <b>Without Link</b> — Describe what you want, Gemini AI will "
+        "<b>generate a custom image</b> + write all the copy, and we publish the pin."
     )
-    keyboard = [
-        [
-            InlineKeyboardButton("📱 Phones", callback_data="topic_phones"),
-            InlineKeyboardButton("💻 Laptops", callback_data="topic_laptops"),
-        ],
-        [
-            InlineKeyboardButton("🔌 Phone Acc", callback_data="topic_phoneacc"),
-            InlineKeyboardButton("🎒 Laptop Acc", callback_data="topic_laptopacc"),
-        ],
-        [
-            InlineKeyboardButton("🛋️ Home Decor", callback_data="topic_homedecor"),
-            InlineKeyboardButton("🎲 Any / Surprise Me", callback_data="topic_any"),
-        ],
-    ]
+    keyboard = [[
+        InlineKeyboardButton("🔗 With Link (Amazon)", callback_data="pin_type_link"),
+        InlineKeyboardButton("✨ Without Link (AI Image)", callback_data="pin_type_nolink"),
+    ]]
     return text, InlineKeyboardMarkup(keyboard)
 
 
@@ -521,6 +524,256 @@ async def cmd_remind(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode=ParseMode.HTML,
         reply_markup=markup,
     )
+
+
+# ======================================================================
+# Gemini AI image generation (Imagen) for "Without Link" flow
+# ======================================================================
+
+def generate_image_with_gemini(topic: str, description: str) -> bytes | None:
+    """
+    Use Google Gemini Imagen API to generate a Pinterest-worthy product image.
+    Returns raw image bytes, or None if generation fails.
+    """
+    try:
+        from google import genai as _genai
+        api_key = getattr(settings, "GEMINI_API_KEY", "")
+        if not api_key:
+            logger.error("GEMINI_API_KEY not set — cannot generate image.")
+            return None
+
+        client = _genai.Client(api_key=api_key)
+
+        image_prompt = (
+            f"A beautiful, high-quality Pinterest product photo of: {topic}. "
+            f"Key features and style: {description}. "
+            "Professional studio lighting, clean white or minimal background, "
+            "sharp focus, vibrant colors, lifestyle product photography style, "
+            "square format, suitable for Pinterest. No text overlays."
+        )
+
+        # Try Imagen 3 first, fall back to Imagen 2
+        for model in ["imagen-3.0-generate-002", "imagen-3.0-generate-001", "imagegeneration@006"]:
+            try:
+                response = client.models.generate_images(
+                    model=model,
+                    prompt=image_prompt,
+                    config={"number_of_images": 1, "aspect_ratio": "1:1"},
+                )
+                if response and response.generated_images:
+                    img = response.generated_images[0]
+                    # image_bytes is base64-encoded in some SDK versions, raw bytes in others
+                    if hasattr(img, "image") and hasattr(img.image, "image_bytes"):
+                        raw = img.image.image_bytes
+                    elif hasattr(img, "image_bytes"):
+                        raw = img.image_bytes
+                    else:
+                        continue
+                    if isinstance(raw, str):
+                        raw = base64.b64decode(raw)
+                    if raw:
+                        logger.info(f"Image generated with model: {model}")
+                        return raw
+            except Exception as e:
+                logger.warning(f"Imagen model {model} failed: {e}")
+                continue
+
+        logger.error("All Imagen models failed.")
+        return None
+    except Exception as exc:
+        logger.error(f"generate_image_with_gemini error: {exc}", exc_info=True)
+        return None
+
+
+def generate_copy_no_link(topic: str, description: str) -> dict:
+    """
+    Generate Pinterest SEO copy (title, description, alt_text, board_name)
+    for a pin that has NO Amazon product — purely AI-imagined.
+    """
+    try:
+        from google import genai as _genai
+        from google.genai import types as _types
+        from pinapp.management.commands.create_pin import GEMINI_SYSTEM_PROMPT, PinCopy
+
+        api_key = getattr(settings, "GEMINI_API_KEY", "")
+        model_name = getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY not set")
+
+        client = _genai.Client(api_key=api_key)
+
+        user_prompt = (
+            f"Topic: {topic}\n"
+            f"Product concept / features: {description}\n\n"
+            "This is a Pinterest pin for an AI-generated concept image (no Amazon product). "
+            "Write compelling Pinterest SEO copy as if showcasing the ideal version of this product. "
+            "Make it inspirational, aspirational, and high-converting for Pinterest. "
+            "Do NOT mention prices, ratings, or specific brands unless given. "
+            "Follow all rules in the system prompt exactly."
+        )
+
+        for model in [model_name, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=user_prompt,
+                    config=_types.GenerateContentConfig(
+                        system_instruction=GEMINI_SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                        response_schema=PinCopy,
+                        temperature=0.8,
+                        max_output_tokens=600,
+                    ),
+                )
+                raw = response.text or ""
+                raw = raw.strip()
+                if raw.startswith("```"):
+                    raw = re.sub(r"^```[a-z]*\n?", "", raw).rstrip("`").strip()
+                import json as _json
+                data = _json.loads(raw)
+                return {
+                    "title": data.get("title", f"Best {topic.title()} Ideas")[:100],
+                    "description": data.get("description", "")[:800],
+                    "alt_text": data.get("alt_text", f"{topic} product image")[:500],
+                    "board_name": data.get("board_name", "Trending Products"),
+                }
+            except Exception as e:
+                logger.warning(f"Copy gen with {model} failed: {e}")
+                continue
+
+        # Fallback copy
+        return {
+            "title": f"Best {topic.title()} — Must-Have Pick",
+            "description": (
+                f"Discover the perfect {topic} with all the features you love: {description[:200]}. "
+                "A must-have for anyone who values quality and style. Shop now!\n\n"
+                f"#{''.join(w.capitalize() for w in topic.split())} #AmazonFinds #TrendingNow "
+                "#MustHave #OnlineShopping #BestDeals #ProductReview #DailyFinds #ad"
+            ),
+            "alt_text": f"AI-generated product concept image for {topic}: {description[:150]}",
+            "board_name": "Trending Products & Finds",
+        }
+    except Exception as exc:
+        logger.error(f"generate_copy_no_link error: {exc}", exc_info=True)
+        return {
+            "title": f"{topic.title()} — Best Picks",
+            "description": f"Explore amazing {topic} options. {description[:100]} #AmazonFinds #MustHave #ad",
+            "alt_text": f"Product concept image for {topic}",
+            "board_name": "Trending Products & Finds",
+        }
+
+
+async def execute_no_link_pin(chat_id, topic, description, reply_text, reply_photo):
+    """
+    Full 'without link' flow:
+    1. Generate image with Gemini Imagen
+    2. Generate SEO copy with Gemini text
+    3. Show image to user with board selection
+    4. Store in PendingPin (image_url = None, using bytes)
+    """
+    ACTIVE_SEARCHES[chat_id] = time.time()
+    status_msg = await reply_text(
+        f"✨ <b>Creating your AI pin for:</b> {CreatePinCommand._escape_html(topic)}\n\n"
+        "🎨 Generating image...\n"
+        "⏳ This takes 15–30 seconds.",
+        parse_mode=ParseMode.HTML,
+    )
+
+    try:
+        # Run image generation and copy generation in parallel
+        try:
+            image_bytes, copy = await asyncio.wait_for(
+                asyncio.gather(
+                    asyncio.to_thread(generate_image_with_gemini, topic, description),
+                    asyncio.to_thread(generate_copy_no_link, topic, description),
+                ),
+                timeout=60.0,
+            )
+        except asyncio.TimeoutError:
+            await status_msg.edit_text(
+                "⚠️ AI generation timed out. Please try again with a simpler description.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+        try:
+            await status_msg.edit_text("🖼️ Image ready! Preparing board selection...")
+        except Exception:
+            pass
+
+        # Save PendingPin — store generated image as file bytes, not URL
+        def _save_pending_nolink():
+            PendingPin.objects.filter(chat_id=chat_id).delete()
+            return PendingPin.objects.create(
+                chat_id=chat_id,
+                asin="",
+                title=topic[:500],
+                original_url="",
+                image_url="__AI_GENERATED__",  # sentinel value
+                topic=topic[:200],
+                pin_title=copy["title"],
+                pin_description=copy["description"],
+                pin_alt_text=copy["alt_text"],
+                board_name=copy["board_name"],
+            )
+
+        pending = await asyncio.to_thread(_save_pending_nolink)
+
+        # Store image bytes in context (use chat_id key in a module-level dict)
+        GENERATED_IMAGES[chat_id] = image_bytes
+
+        boards = get_configured_boards()
+        board_menu_text, markup = build_board_menu(boards, copy["board_name"])
+
+        # Send the generated image
+        caption = (
+            f"🎨 <b>AI-Generated Pin Image</b>\n\n"
+            f"📌 <b>{CreatePinCommand._escape_html(copy['title'])}</b>"
+        )
+
+        if image_bytes:
+            try:
+                await reply_photo(
+                    photo=io.BytesIO(image_bytes),
+                    caption=caption,
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception as exc:
+                logger.warning(f"Could not send generated photo: {exc}")
+                await reply_text("⚠️ Could not display generated image, but copy is ready.")
+        else:
+            await reply_text(
+                "⚠️ Image generation failed (Imagen API may not be available on your key).\n"
+                "Continuing with text copy only.",
+                parse_mode=ParseMode.HTML,
+            )
+
+        # Send board selection
+        menu_text = (
+            f"{board_menu_text}\n\n"
+            f"👉 <b>Tap a button below or reply with a number (1–{len(boards)} or 0)</b>\n\n"
+            f"<i>(Send /cancel to discard this pin)</i>"
+        )
+        await reply_text(
+            menu_text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+
+        try:
+            await status_msg.delete()
+        except Exception:
+            pass
+
+        USER_FLOW[chat_id] = {
+            "step": "awaiting_board",
+            "topic": topic,
+            "pin_type": "nolink",
+        }
+
+    finally:
+        ACTIVE_SEARCHES.pop(chat_id, None)
 
 
 def build_board_menu(boards, ai_board):
@@ -548,53 +801,86 @@ def build_board_menu(boards, ai_board):
 
 
 async def handle_board_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle all button callbacks: check-in (yes/no), topics, and board selection."""
+    """Handle all button callbacks: reminder yes/no, pin_type selection, board selection."""
     query = update.callback_query
     await query.answer()
 
     data = query.data or ""
     chat_id = str(query.message.chat.id)
 
-    # 1. Check-in: User clicked "No, not now"
+    # ── 1. Reminder: No ────────────────────────────────────────────────
     if data == "reminder_no":
+        USER_FLOW.pop(chat_id, None)
         await query.edit_message_text(
             "❌ <b>Post skipped.</b> I'll check back in later! (Send /new whenever you're ready).",
             parse_mode=ParseMode.HTML,
         )
         return
 
-    # 2. Check-in: User clicked "Yes, let's post!"
+    # ── 2. Reminder: Yes → ask for topic (new flow) ────────────────────
     if data == "reminder_yes":
-        text, markup = build_topic_menu()
+        USER_FLOW[chat_id] = {"step": "awaiting_topic"}
         await query.edit_message_text(
-            text,
+            "🪐 <b>Let's create a new Pin!</b>\n\n"
+            "🔎 <b>What topic do you want to pin?</b>\n\n"
+            "Type freely — examples:\n"
+            "  • <code>smartwatch</code>\n"
+            "  • <code>laptop stand</code>\n"
+            "  • <code>home decor vase</code>\n"
+            "  • <code>wireless earbuds</code>\n\n"
+            "<i>(Send /cancel to stop)</i>",
             parse_mode=ParseMode.HTML,
-            reply_markup=markup,
         )
         return
 
-    # 3. Topic selection from check-in menu
-    if data.startswith("topic_"):
-        cat_key = data.replace("topic_", "")
-        category = None if cat_key == "any" else cat_key
-        cat_label = CATEGORIES.get(category, {}).get("label", "random") if category else "random"
+    # ── 3. Pin type: With Link (Amazon search) ─────────────────────────
+    if data == "pin_type_link":
+        flow = USER_FLOW.get(chat_id, {})
+        topic = flow.get("topic", "")
+        if not topic:
+            await query.message.reply_text("⚠️ Topic lost. Send /new to start again.")
+            return
+        USER_FLOW[chat_id] = {"step": "searching", "topic": topic, "pin_type": "link"}
         await query.edit_message_text(
-            f"🎯 <b>Category selected:</b> {CreatePinCommand._escape_html(cat_label)}",
+            f"🔗 <b>With Link selected.</b>\n"
+            f"🔍 Searching Amazon India for: <b>{CreatePinCommand._escape_html(topic)}</b>...",
             parse_mode=ParseMode.HTML,
         )
         await execute_product_search(
             chat_id=chat_id,
             reply_text=query.message.reply_text,
             reply_photo=query.message.reply_photo,
-            category=category,
-            cat_label=cat_label,
+            free_topic=topic,
+        )
+        USER_FLOW.pop(chat_id, None)
+        return
+
+    # ── 4. Pin type: Without Link (AI image) ───────────────────────────
+    if data == "pin_type_nolink":
+        flow = USER_FLOW.get(chat_id, {})
+        topic = flow.get("topic", "")
+        if not topic:
+            await query.message.reply_text("⚠️ Topic lost. Send /new to start again.")
+            return
+        USER_FLOW[chat_id] = {"step": "awaiting_description", "topic": topic, "pin_type": "nolink"}
+        await query.edit_message_text(
+            f"✨ <b>AI Image Pin — Topic:</b> {CreatePinCommand._escape_html(topic)}\n\n"
+            f"📝 <b>Describe what this {CreatePinCommand._escape_html(topic)} should have or look like:</b>\n\n"
+            f"Examples:\n"
+            f"  • <i>AMOLED display, round dial, leather strap, premium look</i>\n"
+            f"  • <i>minimalist white design, adjustable height, holds two monitors</i>\n"
+            f"  • <i>pink aesthetic, gold accents, modern boho style</i>\n\n"
+            f"<i>(Send /cancel to stop)</i>",
+            parse_mode=ParseMode.HTML,
         )
         return
 
-    # 4. Board selection (set_board_X)
+    # ── 5. Board selection (set_board_X) ───────────────────────────────
     if data.startswith("set_board_"):
         idx_str = data.replace("set_board_", "")
         boards = get_configured_boards()
+        flow = USER_FLOW.get(chat_id, {})
+        pin_type = flow.get("pin_type", "link")
 
         def _update_board():
             pending = PendingPin.objects.filter(chat_id=chat_id).first()
@@ -617,50 +903,195 @@ async def handle_board_callback(update: Update, context: ContextTypes.DEFAULT_TY
             await query.message.reply_text("No active pending pin. Send /new to pick a product.")
             return
 
-        await query.message.reply_text(
-            f"✅ <b>Board selected:</b> {CreatePinCommand._escape_html(chosen_board)}\n\n"
-            f"👉 <b>Now reply with your Affiliate Link</b> (e.g. <code>https://amzn.to/...</code>) to publish to Pinterest!\n\n"
-            f"<i>(Send /cancel to skip this product)</i>",
-            parse_mode=ParseMode.HTML,
-        )
+        USER_FLOW[chat_id] = {**flow, "step": "awaiting_link", "board": chosen_board}
+
+        if pin_type == "nolink":
+            # No-link flow: post directly (no affiliate link needed)
+            await query.message.reply_text(
+                f"✅ <b>Board selected:</b> {CreatePinCommand._escape_html(chosen_board)}\n\n"
+                f"⏳ Publishing your AI pin to Pinterest...",
+                parse_mode=ParseMode.HTML,
+            )
+            await _publish_no_link_pin(chat_id, pending, query.message.reply_text)
+        else:
+            # With-link flow: ask for affiliate link
+            await query.message.reply_text(
+                f"✅ <b>Board selected:</b> {CreatePinCommand._escape_html(chosen_board)}\n\n"
+                f"👉 <b>Now reply with your Affiliate Link</b> (e.g. <code>https://amzn.to/...</code>) to publish!\n\n"
+                f"<i>(Send /cancel to skip this product)</i>",
+                parse_mode=ParseMode.HTML,
+            )
         return
+
+
+async def _publish_no_link_pin(chat_id, pending, reply_text):
+    """Publish a no-link AI-generated pin to Pinterest."""
+    image_bytes = GENERATED_IMAGES.pop(chat_id, None)
+
+    # Upload image to imgbb or use a data URL — for now, upload as bytes
+    # We'll use Telegram's file API workaround: encode as data URL isn't supported by Pinterest.
+    # Instead we upload to a free image host (imgbb) if key is set, otherwise skip image.
+    image_url = None
+    imgbb_key = getattr(settings, "IMGBB_API_KEY", "")
+    if image_bytes and imgbb_key:
+        try:
+            import requests as _req
+            b64 = base64.b64encode(image_bytes).decode()
+            resp = _req.post(
+                "https://api.imgbb.com/1/upload",
+                data={"key": imgbb_key, "image": b64},
+                timeout=20,
+            )
+            if resp.status_code == 200:
+                image_url = resp.json()["data"]["url"]
+        except Exception as e:
+            logger.warning(f"imgbb upload failed: {e}")
+
+    pin_res = await asyncio.to_thread(
+        publish_pin_to_pinterest,
+        title=pending.pin_title,
+        description=pending.pin_description,
+        link="https://pinterest.com",   # no affiliate link for AI pins
+        image_url=image_url or "",
+        alt_text=pending.pin_alt_text,
+        board_name=pending.board_name,
+    )
+
+    def _finalize():
+        # Save to published history
+        try:
+            from pinapp.models import UserProfile
+            profile = UserProfile.objects.filter(telegram_chat_id=chat_id).first()
+            PublishedPin.objects.create(
+                user=profile.user if profile else None,
+                asin="",
+                title=pending.pin_title,
+                description=pending.pin_description,
+                alt_text=pending.pin_alt_text,
+                board_name=pending.board_name,
+                affiliate_link="",
+                image_url=image_url or "",
+                pin_url=pin_res.get("pin_url", ""),
+                topic=pending.topic or "",
+                pin_type="ai",
+            )
+        except Exception as _e:
+            logger.error("Failed to save PublishedPin (AI): %s", _e)
+        pending.delete()
+    await asyncio.to_thread(_finalize)
+    USER_FLOW.pop(chat_id, None)
+
+    if pin_res.get("success"):
+        header = "🎉 <b>AI PIN PUBLISHED TO PINTEREST!</b>"
+        live_pin = f"📌 <b>LIVE PIN URL:</b>\n{pin_res['pin_url']}\n\n"
+    else:
+        header = "📝 <b>AI PIN DATA COMPLETED</b>"
+        err = pin_res.get("error", "")
+        live_pin = f"ℹ️ <i>Pinterest status: {err}</i>\n\n" if err else ""
+
+    await reply_text(
+        f"{header}\n\n"
+        f"{live_pin}"
+        f"📌 <b>TITLE</b>\n<code>{CreatePinCommand._escape_html(pending.pin_title)}</code>\n\n"
+        f"📝 <b>DESCRIPTION</b>\n<code>{CreatePinCommand._escape_html(pending.pin_description)}</code>\n\n"
+        f"🖼️ <b>ALT TEXT</b>\n<code>{CreatePinCommand._escape_html(pending.pin_alt_text)}</code>\n\n"
+        f"📋 <b>BOARD</b>\n<code>{CreatePinCommand._escape_html(pending.board_name)}</code>",
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
 
 handle_callback_query = handle_board_callback
 
 
-async def handle_affiliate_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Listen for user's board selection number OR affiliate link."""
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Unified text message handler — routes based on USER_FLOW state:
+
+    State: awaiting_topic      → save topic, ask pin type (with/without link)
+    State: awaiting_description → save description, trigger AI image + copy generation
+    State: (no flow / pending)  → handle board number or affiliate link
+    """
     if not update.message or not update.message.text:
         return
 
     text = update.message.text.strip()
     chat_id = str(update.effective_chat.id)
+    flow = USER_FLOW.get(chat_id, {})
+    step = flow.get("step", "")
 
+    # ── Step 1: User typed their topic ─────────────────────────────────
+    if step == "awaiting_topic":
+        if len(text) < 2:
+            await update.message.reply_text("⚠️ Topic too short. Please type a valid topic.")
+            return
+
+        topic = text[:100]
+        USER_FLOW[chat_id] = {"step": "awaiting_pin_type", "topic": topic}
+
+        pin_type_text, markup = build_pin_type_menu(topic)
+        await update.message.reply_text(
+            pin_type_text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+        )
+        return
+
+    # ── Step 2: User typed their description (no-link flow) ────────────
+    if step == "awaiting_description":
+        topic = flow.get("topic", "")
+        if len(text) < 5:
+            await update.message.reply_text(
+                "⚠️ Description too short. Please describe the features or style you want."
+            )
+            return
+
+        description = text[:500]
+        USER_FLOW[chat_id] = {**flow, "step": "generating", "description": description}
+
+        await execute_no_link_pin(
+            chat_id=chat_id,
+            topic=topic,
+            description=description,
+            reply_text=update.message.reply_text,
+            reply_photo=update.message.reply_photo,
+        )
+        return
+
+    # ── Step 3: Board number or affiliate link (pending pin exists) ─────
     def _get_pending():
         return PendingPin.objects.filter(chat_id=chat_id).first()
 
     pending = await asyncio.to_thread(_get_pending)
     if not pending:
-        if text.isdigit() or re.search(r"https?://[^\s]+", text):
+        # No pending pin and no active flow — ignore or give a hint
+        if step not in ("searching", "generating"):
             await update.message.reply_text(
-                "⚠️ <b>No active product waiting.</b>\n"
-                "Please send <b>/new</b> to find a fresh product for Pinterest!",
+                "👋 Send /new to create a fresh Pinterest pin!",
                 parse_mode=ParseMode.HTML,
             )
         return
 
+    pin_type = flow.get("pin_type", "link")
     boards = get_configured_boards()
 
-    # Case 1: User typed a board number (0 to len(boards))
+    # Board number selection
     if text.isdigit():
         val = int(text)
         if val == 0:
-            await update.message.reply_text(
-                f"✅ <b>Board confirmed:</b> {CreatePinCommand._escape_html(pending.board_name)} (AI Suggested)\n\n"
-                f"👉 <b>Now reply with your Affiliate Link</b> (e.g. <code>https://amzn.to/...</code>) to publish to Pinterest!\n\n"
-                f"<i>(Send /cancel to skip this product)</i>",
-                parse_mode=ParseMode.HTML,
-            )
+            if pin_type == "nolink":
+                await update.message.reply_text(
+                    f"✅ <b>Board confirmed:</b> {CreatePinCommand._escape_html(pending.board_name)} (AI Suggested)\n\n"
+                    f"⏳ Publishing your AI pin to Pinterest...",
+                    parse_mode=ParseMode.HTML,
+                )
+                await _publish_no_link_pin(chat_id, pending, update.message.reply_text)
+            else:
+                await update.message.reply_text(
+                    f"✅ <b>Board confirmed:</b> {CreatePinCommand._escape_html(pending.board_name)} (AI Suggested)\n\n"
+                    f"👉 <b>Now reply with your Affiliate Link</b> (e.g. <code>https://amzn.to/...</code>) to publish!\n\n"
+                    f"<i>(Send /cancel to skip)</i>",
+                    parse_mode=ParseMode.HTML,
+                )
             return
         elif 1 <= val <= len(boards):
             chosen_board = boards[val - 1]
@@ -668,28 +1099,45 @@ async def handle_affiliate_link(update: Update, context: ContextTypes.DEFAULT_TY
                 pending.board_name = chosen_board
                 pending.save()
             await asyncio.to_thread(_save_board)
-            await update.message.reply_text(
-                f"✅ <b>Board selected:</b> {CreatePinCommand._escape_html(chosen_board)}\n\n"
-                f"👉 <b>Now reply with your Affiliate Link</b> (e.g. <code>https://amzn.to/...</code>) to publish to Pinterest!\n\n"
-                f"<i>(Send /cancel to skip this product)</i>",
-                parse_mode=ParseMode.HTML,
-            )
+
+            if pin_type == "nolink":
+                await update.message.reply_text(
+                    f"✅ <b>Board selected:</b> {CreatePinCommand._escape_html(chosen_board)}\n\n"
+                    f"⏳ Publishing your AI pin to Pinterest...",
+                    parse_mode=ParseMode.HTML,
+                )
+                await _publish_no_link_pin(chat_id, pending, update.message.reply_text)
+            else:
+                await update.message.reply_text(
+                    f"✅ <b>Board selected:</b> {CreatePinCommand._escape_html(chosen_board)}\n\n"
+                    f"👉 <b>Now reply with your Affiliate Link</b> (e.g. <code>https://amzn.to/...</code>) to publish!\n\n"
+                    f"<i>(Send /cancel to skip)</i>",
+                    parse_mode=ParseMode.HTML,
+                )
             return
         else:
             await update.message.reply_text(
-                f"⚠️ Invalid number. Please pick between 1 and {len(boards)} (or 0 for AI default).",
+                f"⚠️ Invalid number. Please pick 1–{len(boards)} (or 0 for AI default).",
                 parse_mode=ParseMode.HTML,
             )
             return
 
-    # Case 2: User pasted an affiliate link
+    # Affiliate link submission (with-link flow only)
     match = re.search(r"https?://[^\s]+", text)
     if not match:
-        await update.message.reply_text(
-            f"⚠️ Please type a board number (1–{len(boards)} or 0) or send your affiliate link (e.g. <code>https://amzn.to/...</code>).\n\n"
-            f"<i>(Send /cancel to discard this product)</i>",
-            parse_mode=ParseMode.HTML,
-        )
+        if pin_type == "nolink":
+            # Shouldn't happen but be safe
+            await update.message.reply_text(
+                f"⚠️ Please tap a board button or type a board number (1–{len(boards)} or 0).\n\n"
+                f"<i>(Send /cancel to discard)</i>",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await update.message.reply_text(
+                f"⚠️ Please type a board number (1–{len(boards)} or 0) or paste your affiliate link.\n\n"
+                f"<i>(Send /cancel to discard)</i>",
+                parse_mode=ParseMode.HTML,
+            )
         return
 
     affiliate_link = match.group(0).strip()
@@ -698,7 +1146,6 @@ async def handle_affiliate_link(update: Update, context: ContextTypes.DEFAULT_TY
         parse_mode=ParseMode.HTML,
     )
 
-    # Attempt publishing to Pinterest via API
     pin_res = await asyncio.to_thread(
         publish_pin_to_pinterest,
         title=pending.pin_title,
@@ -709,7 +1156,6 @@ async def handle_affiliate_link(update: Update, context: ContextTypes.DEFAULT_TY
         board_name=pending.board_name,
     )
 
-    # Save ASIN to SentProduct so it is never reused
     def _finalize():
         if pending.asin:
             SentProduct.objects.get_or_create(
@@ -720,11 +1166,30 @@ async def handle_affiliate_link(update: Update, context: ContextTypes.DEFAULT_TY
                     "topic": pending.topic[:200],
                 },
             )
+        # Save to published history
+        try:
+            from pinapp.models import UserProfile
+            profile = UserProfile.objects.filter(telegram_chat_id=chat_id).first()
+            PublishedPin.objects.create(
+                user=profile.user if profile else None,
+                asin=pending.asin or "",
+                title=pending.pin_title,
+                description=pending.pin_description,
+                alt_text=pending.pin_alt_text,
+                board_name=pending.board_name,
+                affiliate_link=affiliate_link,
+                image_url=pending.image_url or "",
+                pin_url=pin_res.get("pin_url", ""),
+                topic=pending.topic or "",
+                pin_type="amazon",
+            )
+        except Exception as _e:
+            logger.error("Failed to save PublishedPin: %s", _e)
         pending.delete()
 
     await asyncio.to_thread(_finalize)
+    USER_FLOW.pop(chat_id, None)
 
-    # Build response with all requested fields
     if pin_res.get("success"):
         header = "🎉 <b>PIN PUBLISHED TO PINTEREST!</b>"
         live_pin = f"📌 <b>LIVE PIN URL:</b>\n{pin_res['pin_url']}\n\n"
@@ -733,32 +1198,25 @@ async def handle_affiliate_link(update: Update, context: ContextTypes.DEFAULT_TY
         err = pin_res.get("error", "")
         live_pin = f"ℹ️ <i>Pinterest status: {err}</i>\n\n" if err else ""
 
-    response_text = (
+    await status_msg.edit_text(
         f"{header}\n\n"
         f"{live_pin}"
-        f"📌 <b>TITLE</b>\n"
-        f"<code>{CreatePinCommand._escape_html(pending.pin_title)}</code>\n\n"
-        f"📝 <b>DESCRIPTION</b>\n"
-        f"<code>{CreatePinCommand._escape_html(pending.pin_description)}</code>\n\n"
-        f"🖼️ <b>ALT TEXT</b>\n"
-        f"<code>{CreatePinCommand._escape_html(pending.pin_alt_text)}</code>\n\n"
-        f"📋 <b>BOARD NAME</b>\n"
-        f"<code>{CreatePinCommand._escape_html(pending.board_name)}</code>\n\n"
-        f"🔗 <b>AFFILIATE LINK</b>\n"
-        f"{affiliate_link}"
-    )
-
-    await status_msg.edit_text(
-        response_text,
+        f"📌 <b>TITLE</b>\n<code>{CreatePinCommand._escape_html(pending.pin_title)}</code>\n\n"
+        f"📝 <b>DESCRIPTION</b>\n<code>{CreatePinCommand._escape_html(pending.pin_description)}</code>\n\n"
+        f"🖼️ <b>ALT TEXT</b>\n<code>{CreatePinCommand._escape_html(pending.pin_alt_text)}</code>\n\n"
+        f"📋 <b>BOARD NAME</b>\n<code>{CreatePinCommand._escape_html(pending.board_name)}</code>\n\n"
+        f"🔗 <b>AFFILIATE LINK</b>\n{affiliate_link}",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
 
 
 async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle /cancel — discard active pending pin and stop active search."""
+    """Handle /cancel — discard active pending pin and clear flow state."""
     chat_id = str(update.effective_chat.id)
     ACTIVE_SEARCHES.pop(chat_id, None)
+    USER_FLOW.pop(chat_id, None)
+    GENERATED_IMAGES.pop(chat_id, None)
 
     def _do_cancel():
         n = PendingPin.objects.filter(chat_id=chat_id).delete()
@@ -766,9 +1224,15 @@ async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     count = await asyncio.to_thread(_do_cancel)
     if count > 0:
-        await update.message.reply_text("❌ Cancelled pending product. Send /new to pick a fresh one.")
+        await update.message.reply_text(
+            "❌ Cancelled. Send /new to start a fresh pin.",
+            parse_mode=ParseMode.HTML,
+        )
     else:
-        await update.message.reply_text("No pending product to cancel. Send /new to pick one.")
+        await update.message.reply_text(
+            "No active pin to cancel. Send /new to start one!",
+            parse_mode=ParseMode.HTML,
+        )
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
@@ -796,7 +1260,7 @@ class Command(BaseCommand):
         app.add_handler(CommandHandler("reset", cmd_reset))
         app.add_handler(CommandHandler("remind", cmd_remind))
         app.add_handler(CallbackQueryHandler(handle_board_callback))
-        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_affiliate_link))
+        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
         app.add_error_handler(error_handler)
 
         self.stdout.write(self.style.SUCCESS(

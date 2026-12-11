@@ -1,0 +1,143 @@
+{% extends "pinapp/base.html" %}
+{% block title %}Pin History — PinOrbit{% endblock %}
+{% block nav_history %}active{% endblock %}
+
+{% block content %}
+<style>
+  /* Mobile card view for history */
+  .pin-card{display:none;flex-direction:column;gap:6px;padding:14px 16px;
+    border-bottom:1px solid var(--border)}
+  .pin-card:last-child{border-bottom:0}
+  .pin-card-title{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pin-card-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--muted)}
+  .pin-card-actions{display:flex;gap:8px;margin-top:4px}
+  /* Table scroll wrapper */
+  .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  @media(max-width:640px){
+    .table-view{display:none}
+    .mobile-view .pin-card{display:flex}
+    .topbar form{width:100%}
+    .topbar form button{width:100%}
+  }
+</style>
+
+<div class="topbar">
+  <div>
+    <div class="page-title">Pin History</div>
+    <div class="page-sub">{{ total }} pin{{ total|pluralize }} published to Pinterest</div>
+  </div>
+  <form method="post" action="{% url 'api_reset' %}">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-ghost btn-sm"
+      onclick="return confirm('Clear all sent product history? This allows re-sending the same products.')">
+      🗑️ Reset History
+    </button>
+  </form>
+</div>
+
+{% if pins %}
+
+  <!-- Desktop table -->
+  <div class="card table-view" style="padding:0;overflow:hidden">
+    <div class="table-scroll">
+      <table class="table" style="min-width:600px">
+        <thead>
+          <tr>
+            <th>Pin</th>
+            <th>Board</th>
+            <th>Type</th>
+            <th>Link</th>
+            <th>Published</th>
+            <th>Live URL</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for pin in pins %}
+          <tr>
+            <td style="max-width:200px">
+              <div style="font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                {{ pin.title|truncatechars:45 }}
+              </div>
+              {% if pin.asin %}
+              <div style="font-size:11px;color:var(--muted);font-family:'JetBrains Mono',monospace">{{ pin.asin }}</div>
+              {% endif %}
+            </td>
+            <td><span class="badge badge-blue">{{ pin.board_name|truncatechars:20 }}</span></td>
+            <td>
+              {% if pin.pin_type == "ai" %}
+                <span class="badge" style="background:rgba(168,85,247,.15);color:#c084fc">✨ AI</span>
+              {% else %}
+                <span class="badge badge-blue">🛒 Amazon</span>
+              {% endif %}
+            </td>
+            <td style="font-size:11px">
+              {% if pin.affiliate_link %}
+                <a href="{{ pin.affiliate_link }}" target="_blank" style="color:var(--accent)">Link ↗</a>
+              {% else %}
+                <span style="color:var(--muted)">—</span>
+              {% endif %}
+            </td>
+            <td style="color:var(--muted);font-size:12px;white-space:nowrap">{{ pin.published_at|date:"d M Y, H:i" }}</td>
+            <td>
+              {% if pin.pin_url %}
+                <a href="{{ pin.pin_url }}" target="_blank" class="btn btn-ghost btn-sm" style="font-size:11px;padding:4px 10px">📌 View</a>
+              {% else %}
+                <span style="color:var(--muted);font-size:12px">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Mobile cards -->
+  <div class="card mobile-view" style="padding:0;overflow:hidden">
+    {% for pin in pins %}
+    <div class="pin-card">
+      <div class="pin-card-title">
+        {% if pin.pin_url %}
+          <a href="{{ pin.pin_url }}" target="_blank" style="color:var(--accent)">{{ pin.title|truncatechars:55 }}</a>
+        {% else %}
+          {{ pin.title|truncatechars:55 }}
+        {% endif %}
+      </div>
+      <div class="pin-card-meta">
+        <span class="badge badge-blue">{{ pin.board_name|truncatechars:20 }}</span>
+        {% if pin.pin_type == "ai" %}
+          <span class="badge" style="background:rgba(168,85,247,.15);color:#c084fc">✨ AI</span>
+        {% else %}
+          <span class="badge badge-blue">🛒 Amazon</span>
+        {% endif %}
+        <span>{{ pin.published_at|date:"d M, H:i" }}</span>
+      </div>
+      {% if pin.affiliate_link %}
+      <div class="pin-card-actions">
+        <a href="{{ pin.affiliate_link }}" target="_blank" class="btn btn-ghost btn-sm" style="font-size:11px">🔗 Affiliate</a>
+        {% if pin.pin_url %}
+          <a href="{{ pin.pin_url }}" target="_blank" class="btn btn-ghost btn-sm" style="font-size:11px">📌 View Pin</a>
+        {% endif %}
+      </div>
+      {% elif pin.pin_url %}
+      <div class="pin-card-actions">
+        <a href="{{ pin.pin_url }}" target="_blank" class="btn btn-ghost btn-sm" style="font-size:11px">📌 View Pin</a>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+{% else %}
+<div class="card">
+  <div class="empty">
+    <div class="empty-icon">📋</div>
+    <div class="empty-title">No pins published yet</div>
+    <p style="font-size:13px;margin-top:8px">
+      Send <code style="background:var(--surface2);padding:2px 8px;border-radius:5px">/new</code>
+      to your Telegram bot to create your first pin!
+    </p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
