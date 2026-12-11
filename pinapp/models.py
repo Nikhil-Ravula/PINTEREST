@@ -120,3 +120,13 @@ class PublishedPin(models.Model):
 
     def __str__(self):
         return f"Pin: {self.title[:60]} → {self.board_name}"
+
+
+class BotFlowState(models.Model):
+    """Stores per-chat Telegram bot conversation state in the DB so all WSGI workers share it."""
+    chat_id = models.CharField(max_length=64, unique=True, db_index=True)
+    state = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Flow({self.chat_id}): {self.state.get('step', 'idle')}"

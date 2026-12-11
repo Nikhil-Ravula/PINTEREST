@@ -41,7 +41,7 @@ from telegram.ext import (
     CallbackQueryHandler, ContextTypes, filters
 )
 
-from pinapp.models import SentProduct, PendingPin, PublishedPin
+from pinapp.models import SentProduct, PendingPin, PublishedPin, BotFlowState
 from pinapp.pinterest import publish_pin_to_pinterest, get_configured_boards
 from .automate_pins import Command as AutomateCommand, AMAZON_DOMAINS
 from .create_pin import Command as CreatePinCommand
@@ -178,7 +178,32 @@ def _resolve_category(name):
 #   step values: "awaiting_topic" | "awaiting_pin_type" | "awaiting_description"
 #                "awaiting_board" | "awaiting_link"
 # ======================================================================
-USER_FLOW: dict[str, dict] = {}
+class _DBFlowDict:
+    """DB-backed dict for USER_FLOW so all WSGI workers share the same conversation state."""
+
+    def get(self, chat_id, default=None):
+        obj = BotFlowState.objects.filter(chat_id=str(chat_id)).first()
+        return obj.state if obj else (default if default is not None else {})
+
+    def __getitem__(self, chat_id):
+        return self.get(chat_id, {})
+
+    def __setitem__(self, chat_id, value):
+        BotFlowState.objects.update_or_create(
+            chat_id=str(chat_id),
+            defaults={"state": value},
+        )
+
+    def pop(self, chat_id, default=None):
+        obj = BotFlowState.objects.filter(chat_id=str(chat_id)).first()
+        if not obj:
+            return default
+        state = obj.state
+        obj.delete()
+        return state
+
+
+USER_FLOW = _DBFlowDict()
 
 
 def find_new_products(count, category=None, free_topic=None):
