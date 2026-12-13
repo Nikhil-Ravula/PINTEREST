@@ -170,17 +170,14 @@ def mobile_search_product(request):
     if not topic:
         return JsonResponse({"error": "Topic is required"}, status=400)
 
-    from pinapp.management.commands.automate_pins import Command as AutomateCommand
+    from pinapp.management.commands.run_bot import find_new_products
     from pinapp.management.commands.create_pin import Command as CreatePinCommand
 
     try:
-        automate = AutomateCommand()
-        automate.stdout = io.StringIO()
-        products = automate.find_new_products(topic=topic, count=1)
-        if not products:
+        product = find_new_products(free_topic=topic)
+        if not product:
             return JsonResponse({"error": f"No products found for '{topic}'. Try another topic."}, status=404)
 
-        product = products[0]
         create_pin = CreatePinCommand()
         create_pin.stdout = io.StringIO()
         copy = create_pin.generate_copy(product)
