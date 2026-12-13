@@ -173,28 +173,31 @@ def mobile_search_product(request):
     from pinapp.management.commands.automate_pins import Command as AutomateCommand
     from pinapp.management.commands.create_pin import Command as CreatePinCommand
 
-    automate = AutomateCommand()
-    automate.stdout = io.StringIO()
-    products = automate.find_new_products(topic=topic, count=1)
-    if not products:
-        return JsonResponse({"error": f"No products found for '{topic}'. Try another topic."}, status=404)
+    try:
+        automate = AutomateCommand()
+        automate.stdout = io.StringIO()
+        products = automate.find_new_products(topic=topic, count=1)
+        if not products:
+            return JsonResponse({"error": f"No products found for '{topic}'. Try another topic."}, status=404)
 
-    product = products[0]
-    create_pin = CreatePinCommand()
-    create_pin.stdout = io.StringIO()
-    copy = create_pin.generate_copy(product)
-    asin = CreatePinCommand.extract_asin(product.get("url", "")) or ""
+        product = products[0]
+        create_pin = CreatePinCommand()
+        create_pin.stdout = io.StringIO()
+        copy = create_pin.generate_copy(product)
+        asin = CreatePinCommand.extract_asin(product.get("url", "")) or ""
 
-    return JsonResponse({
-        "asin": asin,
-        "title": product.get("title", ""),
-        "original_url": product.get("url", ""),
-        "image_url": product.get("image_url", ""),
-        "pin_title": copy.get("title", ""),
-        "pin_description": copy.get("description", ""),
-        "pin_alt_text": copy.get("alt_text", ""),
-        "suggested_board": copy.get("board_name", get_configured_boards()[0]),
-    })
+        return JsonResponse({
+            "asin": asin,
+            "title": product.get("title", ""),
+            "original_url": product.get("url", ""),
+            "image_url": product.get("image_url", ""),
+            "pin_title": copy.get("title", ""),
+            "pin_description": copy.get("description", ""),
+            "pin_alt_text": copy.get("alt_text", ""),
+            "suggested_board": copy.get("board_name", get_configured_boards()[0]),
+        })
+    except Exception as exc:
+        return JsonResponse({"error": f"Search failed: {str(exc)[:180]}"}, status=500)
 
 
 @csrf_exempt
@@ -209,18 +212,21 @@ def mobile_generate_ai_pin(request):
 
     from pinapp.management.commands.run_bot import generate_copy_no_link, generate_image_with_gemini
 
-    copy = generate_copy_no_link(topic, description)
-    profile, _ = UserProfile.objects.get_or_create(user=request.mobile_user)
-    img_bytes = generate_image_with_gemini(topic, description, profile.telegram_chat_id or "")
-    img_b64 = base64.b64encode(img_bytes).decode() if img_bytes else ""
+    try:
+        copy = generate_copy_no_link(topic, description)
+        profile, _ = UserProfile.objects.get_or_create(user=request.mobile_user)
+        img_bytes = generate_image_with_gemini(topic, description, profile.telegram_chat_id or "")
+        img_b64 = base64.b64encode(img_bytes).decode() if img_bytes else ""
 
-    return JsonResponse({
-        "pin_title": copy.get("title", ""),
-        "pin_description": copy.get("description", ""),
-        "pin_alt_text": copy.get("alt_text", ""),
-        "suggested_board": copy.get("board_name", get_configured_boards()[0]),
-        "image_b64": img_b64,
-    })
+        return JsonResponse({
+            "pin_title": copy.get("title", ""),
+            "pin_description": copy.get("description", ""),
+            "pin_alt_text": copy.get("alt_text", ""),
+            "suggested_board": copy.get("board_name", get_configured_boards()[0]),
+            "image_b64": img_b64,
+        })
+    except Exception as exc:
+        return JsonResponse({"error": f"AI generation failed: {str(exc)[:180]}"}, status=500)
 
 
 @csrf_exempt
