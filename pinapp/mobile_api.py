@@ -174,9 +174,11 @@ def mobile_search_product(request):
     from pinapp.management.commands.create_pin import Command as CreatePinCommand
 
     try:
-        product = find_new_products(free_topic=topic)
-        if not product:
+        products = find_new_products(count=1, free_topic=topic)
+        if not products:
             return JsonResponse({"error": f"No products found for '{topic}'. Try another topic."}, status=404)
+
+        product = products[0]
 
         create_pin = CreatePinCommand()
         create_pin.stdout = io.StringIO()
