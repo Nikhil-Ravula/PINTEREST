@@ -16,6 +16,10 @@ from pinapp.views import (
     # Public
     privacy,
 )
+from pinapp.mobile_api import (
+    mobile_login, mobile_register, mobile_dashboard, mobile_settings,
+    mobile_boards, mobile_search_product, mobile_generate_ai_pin, mobile_publish_pin,
+)
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -42,6 +46,16 @@ urlpatterns = [
     # ── API ────────────────────────────────────────────────────────
     path("api/sent-products/", api_sent_products, name="api_sent_products"),
     path("api/reset/", api_reset, name="api_reset"),
+
+    # ── Mobile App API ─────────────────────────────────────────────
+    path("api/mobile/login/", mobile_login, name="mobile_login"),
+    path("api/mobile/register/", mobile_register, name="mobile_register"),
+    path("api/mobile/dashboard/", mobile_dashboard, name="mobile_dashboard"),
+    path("api/mobile/settings/", mobile_settings, name="mobile_settings"),
+    path("api/mobile/boards/", mobile_boards, name="mobile_boards"),
+    path("api/mobile/search-product/", mobile_search_product, name="mobile_search_product"),
+    path("api/mobile/generate-ai-pin/", mobile_generate_ai_pin, name="mobile_generate_ai_pin"),
+    path("api/mobile/publish-pin/", mobile_publish_pin, name="mobile_publish_pin"),
 
     # ── Telegram ───────────────────────────────────────────────────
     path("telegram/webhook/", telegram_webhook_view, name="telegram_webhook"),

@@ -637,6 +637,22 @@ def generate_image_with_huggingface(prompt: str, hf_key: str) -> bytes | None:
     return None
 
 
+def generate_image_with_pollinations(prompt: str) -> bytes | None:
+    """Generate an image via Pollinations.ai (free, no API key required)."""
+    try:
+        import urllib.parse
+        import requests as _req
+        encoded = urllib.parse.quote(prompt, safe="")
+        url = f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=1024&nologo=true"
+        resp = _req.get(url, timeout=60)
+        if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
+            return resp.content
+        logger.warning("Pollinations image error HTTP %s", resp.status_code)
+    except Exception as exc:
+        logger.warning("Pollinations image generation failed: %s", exc)
+    return None
+
+
 def generate_image_with_gemini(topic: str, description: str, chat_id: str = "") -> bytes | None:
     """
     Generate a Pinterest-worthy product image using Gemini visual prompt +
@@ -663,9 +679,15 @@ def generate_image_with_gemini(topic: str, description: str, chat_id: str = "") 
         if hf_bytes:
             return hf_bytes
 
-    # 2. Fallback to Google Gemini Imagen API
+    # 2. Try Pollinations.ai (free, no API key required)
+    pol_bytes = generate_image_with_pollinations(image_prompt)
+    if pol_bytes:
+        return pol_bytes
+
+    # 3. Fallback to Google Gemini native image generation (generate_content)
     try:
         from google import genai as _genai
+        from google.genai import types as _types
         api_key = getattr(settings, "GEMINI_API_KEY", "")
         if not api_key:
             logger.error("GEMINI_API_KEY not set — cannot generate image.")
@@ -673,28 +695,19 @@ def generate_image_with_gemini(topic: str, description: str, chat_id: str = "") 
 
         client = _genai.Client(api_key=api_key)
 
-        # Try Imagen 3 first, fall back to Imagen 2
-        for model in ["imagen-3.0-generate-002", "imagen-3.0-generate-001", "imagegeneration@006"]:
+        for model in ["gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"]:
             try:
-                response = client.models.generate_images(
+                response = client.models.generate_content(
                     model=model,
-                    prompt=image_prompt,
-                    config={"number_of_images": 1, "aspect_ratio": "1:1"},
+                    contents=image_prompt,
+                    config=_types.GenerateContentConfig(
+                        response_modalities=["IMAGE", "TEXT"]
+                    ),
                 )
-                if response and response.generated_images:
-                    img = response.generated_images[0]
-                    # image_bytes is base64-encoded in some SDK versions, raw bytes in others
-                    if hasattr(img, "image") and hasattr(img.image, "image_bytes"):
-                        raw = img.image.image_bytes
-                    elif hasattr(img, "image_bytes"):
-                        raw = img.image_bytes
-                    else:
-                        continue
-                    if isinstance(raw, str):
-                        raw = base64.b64decode(raw)
-                    if raw:
+                for part in response.candidates[0].content.parts:
+                    if part.inline_data and part.inline_data.data:
                         logger.info(f"Image generated with model: {model}")
-                        return raw
+                        return part.inline_data.data
             except Exception as e:
                 logger.warning(f"Imagen model {model} failed: {e}")
                 continue
