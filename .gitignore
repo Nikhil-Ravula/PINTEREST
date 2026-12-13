@@ -26,3 +26,6 @@ Thumbs.db
 # Binaries / local tools
 *.exe
 ngrok.exe
+
+# Local Flutter app
+app/
