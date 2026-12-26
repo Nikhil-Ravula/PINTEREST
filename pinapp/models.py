@@ -133,3 +133,59 @@ class BotFlowState(models.Model):
 
     def __str__(self):
         return f"Flow({self.chat_id}): {self.state.get('step', 'idle')}"
+
+
+class ScheduledPin(models.Model):
+    """Stores a pin scheduled to be published to Pinterest at a future date/time."""
+    STATUS_CHOICES = [
+        ("scheduled", "Scheduled"),
+        ("posting", "Posting"),
+        ("posted", "Posted"),
+        ("failed", "Failed"),
+        ("cancelled", "Cancelled"),
+    ]
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="scheduled_pins")
+    asin = models.CharField(max_length=20, blank=True, default="")
+    title = models.CharField(max_length=500)
+    description = models.TextField(blank=True, default="")
+    alt_text = models.TextField(blank=True, default="")
+    board_name = models.CharField(max_length=200)
+    affiliate_link = models.URLField(max_length=1000, blank=True, default="")
+    image_url = models.URLField(max_length=1000, blank=True, default="")
+    image_b64 = models.TextField(blank=True, default="")
+    topic = models.CharField(max_length=200, blank=True, default="")
+    pin_type = models.CharField(
+        max_length=20,
+        default="amazon",
+        choices=[("amazon", "Amazon Product"), ("ai", "AI Generated")],
+    )
+    scheduled_at = models.DateTimeField(db_index=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="scheduled", db_index=True)
+    pin_url = models.URLField(max_length=1000, blank=True, default="")
+    error_message = models.TextField(blank=True, default="")
+    posted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["scheduled_at"]
+
+    def __str__(self):
+        return f"[{self.status}] {self.title[:50]} @ {self.scheduled_at}"
+
+
+class AppNotification(models.Model):
+    """Notifications delivered to the Flutter app via polling (e.g., when a scheduled pin posts)."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="app_notifications")
+    title = models.CharField(max_length=250)
+    body = models.TextField(blank=True, default="")
+    pin_url = models.URLField(max_length=1000, blank=True, default="")
+    notif_type = models.CharField(max_length=30, default="pin_posted")
+    is_read = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{'Read' if self.is_read else 'Unread'}: {self.title[:50]}"

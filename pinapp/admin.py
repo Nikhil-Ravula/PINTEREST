@@ -1,5 +1,8 @@
 from django.contrib import admin
-from pinapp.models import UserProfile, SentProduct, PendingPin, PublishedPin
+from pinapp.models import (
+    UserProfile, SentProduct, PendingPin, PublishedPin,
+    ScheduledPin, AppNotification,
+)
 
 
 @admin.register(UserProfile)
@@ -30,3 +33,18 @@ class PublishedPinAdmin(admin.ModelAdmin):
     list_filter = ["user", "pin_type", "board_name"]
     search_fields = ["title", "asin"]
     readonly_fields = ["published_at"]
+
+
+@admin.register(ScheduledPin)
+class ScheduledPinAdmin(admin.ModelAdmin):
+    list_display = ["title", "user", "board_name", "pin_type", "status", "scheduled_at"]
+    list_filter = ["user", "status", "pin_type"]
+    search_fields = ["title", "asin", "topic"]
+    readonly_fields = ["created_at", "posted_at"]
+
+
+@admin.register(AppNotification)
+class AppNotificationAdmin(admin.ModelAdmin):
+    list_display = ["title", "user", "notif_type", "is_read", "created_at"]
+    list_filter = ["user", "is_read", "notif_type"]
+    readonly_fields = ["created_at"]

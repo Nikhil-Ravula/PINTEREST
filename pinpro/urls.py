@@ -19,6 +19,8 @@ from pinapp.views import (
 from pinapp.mobile_api import (
     mobile_login, mobile_register, mobile_dashboard, mobile_settings,
     mobile_boards, mobile_search_product, mobile_generate_ai_pin, mobile_publish_pin,
+    mobile_schedule_pin, mobile_scheduled_pins, mobile_cancel_scheduled_pin,
+    mobile_notifications, mobile_mark_notifications_read,
 )
 
 urlpatterns = [
@@ -56,6 +58,11 @@ urlpatterns = [
     path("api/mobile/search-product/", mobile_search_product, name="mobile_search_product"),
     path("api/mobile/generate-ai-pin/", mobile_generate_ai_pin, name="mobile_generate_ai_pin"),
     path("api/mobile/publish-pin/", mobile_publish_pin, name="mobile_publish_pin"),
+    path("api/mobile/schedule-pin/", mobile_schedule_pin, name="mobile_schedule_pin"),
+    path("api/mobile/scheduled-pins/", mobile_scheduled_pins, name="mobile_scheduled_pins"),
+    path("api/mobile/scheduled-pins/<int:pin_id>/cancel/", mobile_cancel_scheduled_pin, name="mobile_cancel_scheduled_pin"),
+    path("api/mobile/notifications/", mobile_notifications, name="mobile_notifications"),
+    path("api/mobile/notifications/mark-read/", mobile_mark_notifications_read, name="mobile_mark_notifications_read"),
 
     # ── Telegram ───────────────────────────────────────────────────
     path("telegram/webhook/", telegram_webhook_view, name="telegram_webhook"),

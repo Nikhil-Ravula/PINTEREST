@@ -1,4 +1,5 @@
 import base64
+from datetime import timezone as dt_timezone
 import io
 import json
 from functools import wraps
@@ -8,10 +9,15 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.core import signing
 from django.http import JsonResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from pinapp.models import UserProfile, PublishedPin, PendingPin, SentProduct
+from pinapp.models import (
+    UserProfile, PublishedPin, PendingPin, SentProduct,
+    ScheduledPin, AppNotification,
+)
 from pinapp.pinterest import get_configured_boards, publish_pin_to_pinterest
 
 _SIGNER = signing.TimestampSigner(salt="pinorbit-mobile-v1")
@@ -110,6 +116,8 @@ def mobile_dashboard(request):
         "user": {"id": user.id, "username": user.username},
         "total_pins": pins_qs.count(),
         "boards_count": len(boards_used),
+        "scheduled_count": ScheduledPin.objects.filter(user=user, status="scheduled").count(),
+        "unread_notifications": AppNotification.objects.filter(user=user, is_read=False).count(),
         "boards_used": boards_used,
         "recent_pins": recent,
         "status": {
@@ -228,6 +236,92 @@ def mobile_generate_ai_pin(request):
         return JsonResponse({"error": f"AI generation failed: {str(exc)[:180]}"}, status=500)
 
 
+def _publish_pin_record(
+    user,
+    title,
+    description,
+    alt_text,
+    board_name,
+    link,
+    image_url,
+    image_b64,
+    asin,
+    topic,
+    pin_type,
+):
+    """Shared publish helper used by both Post Now and Scheduled Pin worker."""
+    resolved_image_url = (image_url or "").strip()
+    if not resolved_image_url and image_b64:
+        imgbb_key = getattr(settings, "IMGBB_API_KEY", "")
+        if imgbb_key:
+            try:
+                import requests as _req
+                resp = _req.post(
+                    "https://api.imgbb.com/1/upload",
+                    data={"key": imgbb_key, "image": image_b64},
+                    timeout=20,
+                )
+                if resp.status_code == 200:
+                    resolved_image_url = resp.json()["data"]["url"]
+            except Exception:
+                pass
+
+    resolved_link = (link or "").strip() or "https://pinterest.com"
+    resolved_type = pin_type if pin_type in ("amazon", "ai") else "amazon"
+
+    res = publish_pin_to_pinterest(
+        title=title,
+        description=description,
+        link=resolved_link,
+        image_url=resolved_image_url,
+        alt_text=alt_text,
+        board_name=board_name,
+    )
+
+    if res.get("success"):
+        if asin:
+            SentProduct.objects.get_or_create(
+                user=user,
+                asin=asin,
+                defaults={"title": title[:500], "url": resolved_link, "topic": topic[:200]},
+            )
+        PublishedPin.objects.create(
+            user=user,
+            asin=asin,
+            title=title[:500],
+            description=description,
+            alt_text=alt_text,
+            board_name=board_name[:200],
+            affiliate_link=resolved_link if resolved_type == "amazon" else "",
+            image_url=resolved_image_url,
+            pin_url=res.get("pin_url", ""),
+            topic=topic[:200],
+            pin_type=resolved_type,
+        )
+
+    return res, resolved_image_url
+
+
+def _serialize_scheduled_pin(pin: ScheduledPin) -> dict:
+    return {
+        "id": pin.id,
+        "asin": pin.asin,
+        "title": pin.title,
+        "description": pin.description,
+        "board_name": pin.board_name,
+        "affiliate_link": pin.affiliate_link,
+        "image_url": pin.image_url,
+        "topic": pin.topic,
+        "pin_type": pin.pin_type,
+        "scheduled_at": pin.scheduled_at.isoformat(),
+        "status": pin.status,
+        "pin_url": pin.pin_url,
+        "error_message": pin.error_message,
+        "posted_at": pin.posted_at.isoformat() if pin.posted_at else None,
+        "created_at": pin.created_at.isoformat(),
+    }
+
+
 @csrf_exempt
 @mobile_auth_required
 @require_http_methods(["POST"])
@@ -247,6 +341,62 @@ def mobile_publish_pin(request):
     if not title or not board_name:
         return JsonResponse({"error": "Title and board_name are required"}, status=400)
 
+    try:
+        res, _ = _publish_pin_record(
+            user=request.mobile_user,
+            title=title,
+            description=description,
+            alt_text=alt_text,
+            board_name=board_name,
+            link=link,
+            image_url=image_url,
+            image_b64=image_b64,
+            asin=asin,
+            topic=topic,
+            pin_type=pin_type,
+        )
+        return JsonResponse({
+            "success": bool(res.get("success")),
+            "pin_url": res.get("pin_url", ""),
+            "error": res.get("error", ""),
+        })
+    except Exception as exc:
+        return JsonResponse({"error": f"Publish failed: {str(exc)[:180]}"}, status=500)
+
+
+@csrf_exempt
+@mobile_auth_required
+@require_http_methods(["POST"])
+def mobile_schedule_pin(request):
+    data = _parse_json(request)
+    title = (data.get("title") or "").strip()
+    description = (data.get("description") or "").strip()
+    alt_text = (data.get("alt_text") or "").strip()
+    board_name = (data.get("board_name") or "").strip()
+    link = (data.get("link") or "").strip()
+    image_url = (data.get("image_url") or "").strip()
+    image_b64 = (data.get("image_b64") or "").strip()
+    asin = (data.get("asin") or "").strip()
+    topic = (data.get("topic") or "").strip()
+    pin_type = (data.get("pin_type") or "amazon").strip()
+    scheduled_at_raw = (data.get("scheduled_at") or "").strip()
+
+    if not title or not board_name:
+        return JsonResponse({"error": "Title and board_name are required"}, status=400)
+    if pin_type == "amazon" and not link:
+        return JsonResponse({"error": "Affiliate link is required before scheduling"}, status=400)
+    if not scheduled_at_raw:
+        return JsonResponse({"error": "scheduled_at time is required"}, status=400)
+
+    dt = parse_datetime(scheduled_at_raw)
+    if dt is None:
+        return JsonResponse({"error": "Invalid scheduled_at datetime format"}, status=400)
+    if timezone.is_naive(dt):
+        dt = timezone.make_aware(dt, dt_timezone.utc)
+    if dt <= timezone.now():
+        return JsonResponse({"error": "Please pick a future date and time"}, status=400)
+
+    # Optionally upload base64 image immediately so DB stays small
     if not image_url and image_b64:
         imgbb_key = getattr(settings, "IMGBB_API_KEY", "")
         if imgbb_key:
@@ -259,26 +409,11 @@ def mobile_publish_pin(request):
                 )
                 if resp.status_code == 200:
                     image_url = resp.json()["data"]["url"]
+                    image_b64 = ""
             except Exception:
                 pass
 
-    res = publish_pin_to_pinterest(
-        title=title,
-        description=description,
-        link=link,
-        image_url=image_url,
-        alt_text=alt_text,
-        board_name=board_name,
-    )
-
-    if asin:
-        SentProduct.objects.get_or_create(
-            user=request.mobile_user,
-            asin=asin,
-            defaults={"title": title[:500], "url": link, "topic": topic[:200]},
-        )
-
-    PublishedPin.objects.create(
+    pin = ScheduledPin.objects.create(
         user=request.mobile_user,
         asin=asin,
         title=title[:500],
@@ -287,13 +422,70 @@ def mobile_publish_pin(request):
         board_name=board_name[:200],
         affiliate_link=link if pin_type == "amazon" else "",
         image_url=image_url,
-        pin_url=res.get("pin_url", ""),
+        image_b64=image_b64,
         topic=topic[:200],
         pin_type=pin_type if pin_type in ("amazon", "ai") else "amazon",
+        scheduled_at=dt,
+        status="scheduled",
     )
 
-    return JsonResponse({
-        "success": bool(res.get("success")),
-        "pin_url": res.get("pin_url", ""),
-        "error": res.get("error", ""),
-    })
+    return JsonResponse({"ok": True, "pin": _serialize_scheduled_pin(pin)})
+
+
+@csrf_exempt
+@mobile_auth_required
+@require_http_methods(["GET"])
+def mobile_scheduled_pins(request):
+    pins = ScheduledPin.objects.filter(user=request.mobile_user).order_by("-created_at")[:100]
+    return JsonResponse({"pins": [_serialize_scheduled_pin(p) for p in pins]})
+
+
+@csrf_exempt
+@mobile_auth_required
+@require_http_methods(["POST"])
+def mobile_cancel_scheduled_pin(request, pin_id):
+    pin = ScheduledPin.objects.filter(id=pin_id, user=request.mobile_user).first()
+    if not pin:
+        return JsonResponse({"error": "Scheduled pin not found"}, status=404)
+    if pin.status != "scheduled":
+        return JsonResponse({"error": f"Cannot cancel a pin that is already '{pin.status}'"}, status=400)
+    pin.status = "cancelled"
+    pin.image_b64 = ""
+    pin.save(update_fields=["status", "image_b64"])
+    return JsonResponse({"ok": True, "pin": _serialize_scheduled_pin(pin)})
+
+
+@csrf_exempt
+@mobile_auth_required
+@require_http_methods(["GET"])
+def mobile_notifications(request):
+    show_all = request.GET.get("all") == "1"
+    qs = AppNotification.objects.filter(user=request.mobile_user)
+    if not show_all:
+        qs = qs.filter(is_read=False)
+    items = [
+        {
+            "id": n.id,
+            "title": n.title,
+            "body": n.body,
+            "pin_url": n.pin_url,
+            "notif_type": n.notif_type,
+            "is_read": n.is_read,
+            "created_at": n.created_at.isoformat(),
+        }
+        for n in qs.order_by("-created_at")[:50]
+    ]
+    return JsonResponse({"notifications": items})
+
+
+@csrf_exempt
+@mobile_auth_required
+@require_http_methods(["POST"])
+def mobile_mark_notifications_read(request):
+    data = _parse_json(request)
+    ids = data.get("ids")
+    qs = AppNotification.objects.filter(user=request.mobile_user, is_read=False)
+    if isinstance(ids, list) and ids:
+        qs = qs.filter(id__in=ids)
+    updated = qs.update(is_read=True)
+    return JsonResponse({"ok": True, "updated": updated})
