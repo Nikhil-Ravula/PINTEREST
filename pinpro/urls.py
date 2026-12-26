@@ -20,6 +20,7 @@ from pinapp.mobile_api import (
     mobile_login, mobile_register, mobile_dashboard, mobile_settings,
     mobile_boards, mobile_search_product, mobile_generate_ai_pin, mobile_publish_pin,
     mobile_schedule_pin, mobile_scheduled_pins, mobile_cancel_scheduled_pin,
+    mobile_update_scheduled_pin,
     mobile_notifications, mobile_mark_notifications_read,
 )
 
@@ -61,6 +62,7 @@ urlpatterns = [
     path("api/mobile/schedule-pin/", mobile_schedule_pin, name="mobile_schedule_pin"),
     path("api/mobile/scheduled-pins/", mobile_scheduled_pins, name="mobile_scheduled_pins"),
     path("api/mobile/scheduled-pins/<int:pin_id>/cancel/", mobile_cancel_scheduled_pin, name="mobile_cancel_scheduled_pin"),
+    path("api/mobile/scheduled-pins/<int:pin_id>/update/", mobile_update_scheduled_pin, name="mobile_update_scheduled_pin"),
     path("api/mobile/notifications/", mobile_notifications, name="mobile_notifications"),
     path("api/mobile/notifications/mark-read/", mobile_mark_notifications_read, name="mobile_mark_notifications_read"),
 

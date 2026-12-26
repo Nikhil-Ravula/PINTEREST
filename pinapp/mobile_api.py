@@ -271,6 +271,9 @@ def _publish_pin_record(
     resolved_link = (link or "").strip() or "https://pinterest.com"
     resolved_type = pin_type if pin_type in ("amazon", "ai") else "amazon"
 
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    user_token = (profile.pinterest_access_token or "").strip() or None
+
     res = publish_pin_to_pinterest(
         title=title,
         description=description,
@@ -278,6 +281,7 @@ def _publish_pin_record(
         image_url=resolved_image_url,
         alt_text=alt_text,
         board_name=board_name,
+        access_token=user_token,
     )
 
     if res.get("success"):
@@ -454,6 +458,48 @@ def mobile_cancel_scheduled_pin(request, pin_id):
     pin.status = "cancelled"
     pin.image_b64 = ""
     pin.save(update_fields=["status", "image_b64"])
+    return JsonResponse({"ok": True, "pin": _serialize_scheduled_pin(pin)})
+
+
+@csrf_exempt
+@mobile_auth_required
+@require_http_methods(["POST"])
+def mobile_update_scheduled_pin(request, pin_id):
+    pin = ScheduledPin.objects.filter(id=pin_id, user=request.mobile_user).first()
+    if not pin:
+        return JsonResponse({"error": "Scheduled pin not found"}, status=404)
+    if pin.status != "scheduled":
+        return JsonResponse({"error": f"Cannot edit a pin that is already '{pin.status}'"}, status=400)
+
+    data = _parse_json(request)
+    if "title" in data:
+        t = str(data["title"]).strip()
+        if not t:
+            return JsonResponse({"error": "Title cannot be empty"}, status=400)
+        pin.title = t[:500]
+    if "description" in data:
+        pin.description = str(data["description"]).strip()
+    if "board_name" in data:
+        b = str(data["board_name"]).strip()
+        if not b:
+            return JsonResponse({"error": "Board cannot be empty"}, status=400)
+        pin.board_name = b[:200]
+    if "affiliate_link" in data:
+        link = str(data["affiliate_link"]).strip()
+        if pin.pin_type == "amazon" and not link:
+            return JsonResponse({"error": "Affiliate link cannot be empty for Amazon pins"}, status=400)
+        pin.affiliate_link = link
+    if "scheduled_at" in data and data["scheduled_at"]:
+        dt = parse_datetime(str(data["scheduled_at"]).strip())
+        if dt is None:
+            return JsonResponse({"error": "Invalid scheduled_at datetime format"}, status=400)
+        if timezone.is_naive(dt):
+            dt = timezone.make_aware(dt, dt_timezone.utc)
+        if dt <= timezone.now():
+            return JsonResponse({"error": "Please pick a future date and time"}, status=400)
+        pin.scheduled_at = dt
+
+    pin.save()
     return JsonResponse({"ok": True, "pin": _serialize_scheduled_pin(pin)})
 
 

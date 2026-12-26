@@ -177,7 +177,7 @@ def publish_pin_to_pinterest(
     if not token:
         return {
             "success": False,
-            "error": "No Pinterest token found. Please visit https://6049.pythonanywhere.com/pinterest/connect/ to link your account.",
+            "error": "No Pinterest token found. Please visit https://pin.nikrav.tech/pinterest/connect/ to link your account.",
         }
 
     board_id, actual_board = get_or_resolve_board_id(board_name, token)
@@ -271,7 +271,7 @@ def publish_pin_to_pinterest(
         if resp.status_code == 401:
             return {
                 "success": False,
-                "error": "Pinterest token expired or missing write permissions. Please visit https://6049.pythonanywhere.com/pinterest/connect/ to authorize.",
+                "error": "Pinterest token expired or missing write permissions. Please visit https://pin.nikrav.tech/pinterest/connect/ to authorize.",
             }
         if "Trial access" in err_msg or (resp.status_code == 403 and "trial" in str(err_msg).lower()):
             return {
