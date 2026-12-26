@@ -182,7 +182,9 @@ def mobile_search_product(request):
     from pinapp.management.commands.create_pin import Command as CreatePinCommand
 
     try:
-        products = find_new_products(count=1, free_topic=topic)
+        profile, _ = UserProfile.objects.get_or_create(user=request.mobile_user)
+        user_region = (profile.amazon_region or getattr(settings, "AMAZON_REGION", "IN") or "IN").upper()
+        products = find_new_products(count=1, free_topic=topic, region=user_region)
         if not products:
             return JsonResponse({"error": f"No products found for '{topic}'. Try another topic."}, status=404)
 

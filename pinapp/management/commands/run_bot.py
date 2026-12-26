@@ -222,7 +222,7 @@ class _DBFlowDict:
 USER_FLOW = _DBFlowDict()
 
 
-def find_new_products(count, category=None, free_topic=None):
+def find_new_products(count, category=None, free_topic=None, region=None):
     """
     Search Amazon using curated topics (or a free-text topic) and return
     products whose ASINs have never been sent before.
@@ -233,8 +233,8 @@ def find_new_products(count, category=None, free_topic=None):
     automate.stdout = io.StringIO()
 
     sent_asins = set(SentProduct.objects.values_list("asin", flat=True))
-    region = getattr(settings, "AMAZON_REGION", "US").upper()
-    domain = AMAZON_DOMAINS.get(region, "www.amazon.com")
+    resolved_region = (region or getattr(settings, "AMAZON_REGION", "IN") or "IN").upper()
+    domain = AMAZON_DOMAINS.get(resolved_region, "www.amazon.in")
 
     # If a free topic is given, use it directly as the search query
     if free_topic:
