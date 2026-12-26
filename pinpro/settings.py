@@ -34,7 +34,7 @@ PINTEREST_REFRESH_TOKEN = os.getenv('PINTEREST_REFRESH_TOKEN', '')
 PINTEREST_BOARD_ID = os.getenv('PINTEREST_BOARD_ID', '')
 PINTEREST_APP_ID = os.getenv('PINTEREST_APP_ID', '1631413')
 PINTEREST_APP_SECRET = os.getenv('PINTEREST_APP_SECRET', '')
-PINTEREST_REDIRECT_URI = os.getenv('PINTEREST_REDIRECT_URI', 'https://6049.pythonanywhere.com/pinterest/callback/')
+PINTEREST_REDIRECT_URI = os.getenv('PINTEREST_REDIRECT_URI', 'https://pin.nikrav.tech/pinterest/callback/')
 PINTEREST_DEFAULT_BOARDS = [
     "Mobile Accessories & Gadgets",
     "Modern Home Decor",
